@@ -37,7 +37,7 @@ function cell(ws: XLSX.WorkSheet, r: number, c: number): unknown {
   return ws[addr]?.v ?? null;
 }
 
-const COL = { A: 1, B: 2, D: 4, E: 5, F: 6, G: 7, H: 8, I: 9, J: 10, K: 11, L: 12 };
+const clasico = { A: 1, B: 2, D: 4, E: 5, F: 6, G: 7, H: 8, I: 9, J: 10, K: 11, L: 12 };
 
 function signo(indicador: unknown): 1 | -1 {
   return String(indicador ?? "D").trim().toUpperCase() === "H" ? -1 : 1;
@@ -48,6 +48,11 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
   const ref = ws["!ref"] ? XLSX.utils.decode_range(ws["!ref"]) : null;
   const maxRow = ref ? ref.e.r + 1 : 2000;
 
+  // SIGAM también exporta una fila por movimiento, con detalle en D y fecha en I.
+  const rotulo=(c:number)=>String(cell(ws,1,c)??"").normalize("NFD").replace(/[\u0300-\u036f\s]/g,"").toLowerCase()
+  const extendido=rotulo(9)==="saldoanterior"&&rotulo(10)==="debito"&&rotulo(12)==="credito"&&rotulo(13)==="saldoactual"
+  const COL=extendido?{A:2,B:3,D:5,E:7,F:8,G:9,H:9,I:10,J:12,K:13,L:14}:clasico
+  let cuentaLibro=""
   let saldoAnterior: number | null = null;
   let saldoFinal: number | null = null;
   let totalDebito = 0;
@@ -70,9 +75,11 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
     // porque la fila 1 (títulos de columna: "Cuenta", "Saldo Anterior"...)
     // también tiene texto no nulo en A y G, y sin este chequeo se
     // confundía con una cuenta real, dejando el saldo anterior en cero.
-    const sinFecha=h==null||String(h).trim()===""
-    const esEncabezado = a != null && typeof g === "number" && sinFecha;
+    const sinFecha=(extendido&&typeof g==="number"&&a!=null&&cell(ws,r,1)==null)||h==null||String(h).trim()===""
+    const esEncabezado = (!extendido||cell(ws,r,1)==null)&&a != null && typeof g === "number" && sinFecha;
     if (esEncabezado) {
+      const cuenta=String(cell(ws,r,COL.B)??"").trim().match(/^[\d-]+/)?.[0]
+      if(cuenta)cuentaLibro=cuenta
       const sAnt = parseMonto(g) * signo(l);
       const sFin = k != null ? parseMonto(k) * signo(l) : sAnt;
       if (saldoAnterior === null) saldoAnterior = sAnt;
@@ -80,6 +87,7 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
       continue;
     }
 
+    if(r===1&&rotulo(1)==="cuenta")continue
     if(sinFecha&&(parseMonto(i)!==0||parseMonto(j)!==0))filaDudosa=true
     // Fila de movimiento: tiene fecha en H.
     if (!sinFecha && !/^fecha/i.test(String(h).trim())) {
@@ -92,21 +100,20 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
       // inicial — antes se quedaba pegado en el saldo de apertura.
       if (saldo !== undefined) saldoFinal = saldo;
 
-      let nombre = String(a === "0" || a == null ? "" : cell(ws, r, COL.B) ?? "").trim();
-      nombre = String(cell(ws, r, COL.B) ?? "").trim();
+      const nombre = String(cell(ws, r, COL.B) ?? "").trim();
 
       // Fila de detalle: la siguiente fila, sin fecha propia, con solo texto en B.
-      let detalle = "";
+      let detalle = extendido?String(cell(ws,r,4)??"").trim():"";
       const nextH = cell(ws, r + 1, COL.H);
       const nextB = cell(ws, r + 1, COL.B);
-      if (nextH == null && nextB) {
+      if (!extendido && nextH == null && nextB) {
         const t = String(nextB).trim();
         if (t && !/^SIN\s+TERCERO$/i.test(t)) detalle = t;
       }
 
       let descFinal = nombre;
       if (/^SIN\s+TERCERO$/i.test(nombre)) {
-        descFinal = detalle || nombre;
+        descFinal = extendido&&detalle?detalle+" "+String(cell(ws,r,COL.F)??""):detalle || nombre;
         detalle = "";
       }
 
@@ -129,6 +136,7 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
   if(saldoAnterior===null)throw Error("No se encontró el encabezado de cuenta de SIGAM. Verifique el libro seleccionado.")
   if(!movimientos.length)verificarSinMovimientos(saldoAnterior,saldoFinal,[],filaDudosa)
   return {
+    cuentaLibro,
     saldoAnterior: saldoAnterior ?? 0,
     saldoFinal: saldoFinal ?? saldoAnterior ?? 0,
     totalDebito,

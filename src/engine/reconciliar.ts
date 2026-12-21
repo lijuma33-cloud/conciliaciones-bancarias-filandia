@@ -92,6 +92,7 @@ export function reconciliar(params: {
   saldoLibro: number;
   saldoExtracto: number;
   intereses: number;
+  previo?:ResultadoConciliacion|null;
   saldoInicialLibro?:number;
   saldoInicialBanco?:number;
   interesesResumen?:number;
@@ -235,6 +236,10 @@ export function reconciliar(params: {
     saldoLibro: params.saldoLibro,
     saldoExtracto: params.saldoExtracto,
     intereses,
+    libroOriginal:JSON.stringify(params.movimientosLibro.map(({fecha,referencia,descripcion,detalle,valor,saldo})=>({fecha,referencia,descripcion,detalle,valor,saldo}))),
+    apertura:{libro:params.saldoInicialLibro,banco:params.saldoInicialBanco,previo:params.previo?{
+      version:params.previo.version,ciclo:params.previo.ciclo,libro:params.previo.saldoLibro,
+      banco:params.previo.saldoExtracto,ajuste:params.previo.ajusteAproximacion?.valor??0}:undefined},
     diferenciaApertura:params.saldoInicialBanco!=null&&params.saldoInicialLibro!=null?
       calcularTotales({saldoLibro:params.saldoInicialLibro,saldoExtracto:params.saldoInicialBanco,partidasConciliatorias:partidas}).saldoPendiente:undefined,
     toleranciaCierre:tol,

@@ -238,3 +238,42 @@ test("Confirmar sugerencias filtradas mantiene la partida oculta",()=>{
  assert.deepEqual(r.partidasConciliatorias,[ps[1]])
  assert.deepEqual(r.pendientesExtracto,[ms[1]])
 })
+
+import {compararLibros,indicadores,regularizar,revisarLibro} from "./src/engine/continuidad"
+test("SIGAM de una fila detecta la cuenta, el comprobante, los centavos y el saldo",()=>{
+ const l=parseLibroSigam(planilla([
+ ["Cuenta",null,"Nombre","Detalle","Doc","Doc","Fte","Comp","Saldo\nAnterior","Débito",null,"Crédito","Saldo Actual"],
+ [null,"111","4-100-2211 Cuenta",null,null,null,null,null,10,null,null,null,10,"D"],
+ ["111",null,"SIN TERCERO","Consignación","34","34","2","34","29/10/2026",15.65,null,0,25.65,"D"],
+ ["111","123","Proveedor","Pago","36","36","2","36","30/10/2026",0,null,1.12,24.53,"D"]
+ ]))
+ assert.equal(l.saldoAnterior,10)
+ assert.equal(l.saldoFinal,24.53)
+ assert.deepEqual(l.movimientos.map(x=>x.valor),[15.65,-1.12])
+ assert.equal(l.movimientos[0].referencia,"34 34")
+ revisarLibro(l,"2026-10","2211")
+ assert.throws(()=>revisarLibro(l,"2026-09"))
+ assert.throws(()=>revisarLibro(l,"2026-10","5566"))
+})
+test("Comparación sin reutilizar duplicados ni depender del número de fila",()=>{
+ const m=(ref,v)=>({...mov("l",v),referencia:ref})
+ const c=compararLibros([m("1",12),m("1",12),m("2",17)],[m("3",19),m("1",12),m("1",12.01)])
+ assert.deepEqual(c.map(x=>x.tipo),["Modificado","Solo en original","Solo en actualizado"])
+})
+test("Apertura separada, ajuste previo sin duplicar y regularización auditable",()=>{
+ const previo=ejecutar({saldoLibro:100,saldoExtracto:146})
+ previo.ajusteAproximacion={valor:-4}
+ const p=partida("prev-arr-1",50)
+ const r=ejecutar({previo,saldoInicialLibro:145.5,saldoInicialBanco:146,saldoLibro:145.5,saldoExtracto:146,partidasAnteriores:[p]})
+ assert.equal(r.apertura.previo.ajuste,-4)
+ assert.deepEqual(indicadores(r),{heredada:49.5,mes:0,final:49.5})
+ const perfil={uid:"demo",rol:"administrador",nombre:"Admin"}
+ assert.throws(()=>regularizar(r,p.id,null,"",perfil))
+ assert.throws(()=>regularizar(r,p.id,null,"soporte",{...perfil,rol:"auxiliar"}))
+ const nuevo=regularizar(r,p.id,{...p,valorAbsoluto:49.5},"soporte",perfil)
+ assert.equal(nuevo.regularizaciones[0].efecto,-0.5)
+ const fin=regularizar(nuevo,p.id,null,"ya registrado",perfil)
+ assert.deepEqual(indicadores(fin),{heredada:-0.5,mes:0,final:-0.5})
+ assert.equal(r.partidasConciliatorias.length,1)
+ assert.equal(fin.regularizaciones.length,2)
+})

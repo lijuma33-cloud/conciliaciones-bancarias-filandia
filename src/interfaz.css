@@ -208,3 +208,12 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .filtro-partidas [aria-pressed=true],.filtro-partidas [aria-pressed=true]:hover{background:#14538b;border-color:#14538b;color:white}
 .filtro-partidas [role=button]:focus-visible{outline:3px solid #4c9ddf;outline-offset:2px}
 .filtro-partidas small{margin-left:auto;font-size:.8rem}
+
+.continuidad{margin:12px 0;padding:14px 18px;background:white;color:#173956;border:1px solid #cadbea;border-radius:12px;font-size:.88rem}
+.continuidad summary,.regularizar summary{color:#16599c;font-weight:650;cursor:pointer;padding:6px 0}
+.continuidad p[role=status]{padding:9px;background:#fff4de;color:#794400;border-radius:6px}
+.continuidad label,.regularizar[open]{display:grid;gap:7px;margin:8px 0}
+.resumen-apertura{display:flex;flex-wrap:wrap;gap:6px 20px;margin:9px 0}
+.regularizar[open]{min-width:210px;text-align:left}
+.regularizar input,.regularizar select{min-width:0;padding:6px;border:1px solid #b8cadd;border-radius:6px}
+@media print{.continuidad{display:none}}

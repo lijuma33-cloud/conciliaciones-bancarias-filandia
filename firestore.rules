@@ -153,7 +153,16 @@ service cloud.firestore {
               request.resource.data.cuentaId == cuentaId && request.resource.data.periodo == periodo;
           }
           allow read: if tieneAccesoACuenta(cuentaId);
-          allow create: if estaActivo() && enlazada() &&
+          function conservaRegularizaciones(){
+            let anterior = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo);
+            let lista = request.resource.data.get("regularizaciones",[]);
+            return request.resource.data.version == 1 ? lista.size()==0 :
+              lista == historialAnterior(get(anterior).data.get("ultimaId",""));
+          }
+          function historialAnterior(id){
+            return id=="" ? [] : get(/databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/versiones/$(id)).data.get("regularizaciones",[]);
+          }
+          allow create: if estaActivo() && enlazada() && (esAdmin() || conservaRegularizaciones()) &&
             (esAdmin() || !request.resource.data.get("verificado",false));
           allow update, delete: if false;
         }

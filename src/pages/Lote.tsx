@@ -54,8 +54,9 @@ export function Lote({cuentas,p,uid,refrescar,cargando}:{cargando:boolean,cuenta
  if(actual)throw Error("Ya existe una conciliación activa. Abra la cuenta para continuar sin sobrescribirla.")
  const prev=await obtenerUltimaConciliacion(c.id,periodoAnterior(p))
  const avisos=validar(c,p,l,e,prev).concat(par.map(f=>f.aviso||"").filter(Boolean))
+ if(prev?.ajusteAproximacion?.valor)avisos.push("Revise el ajuste del cierre anterior de "+prev.ajusteAproximacion.valor+" pesos. No se repetirá automáticamente.")
  if(avisos.length&&!confirm([c.enlace,...avisos,"¿Guardar la versión 1 con estas advertencias?"].join("\n")))continue
- const r=reconciliar({cuentaId:c.id,periodo:p,movimientosLibro:l.movimientos,movimientosExtracto:e.movimientos,saldoLibro:l.saldoFinal,saldoExtracto:e.saldoActual,intereses:e.intereses,interesesResumen:e.interesesResumen,saldoInicialLibro:l.saldoAnterior,saldoInicialBanco:e.saldoAnterior,reglas:c.reglasMatching,creadoPor:uid,version:1,partidasAnteriores:derivarPartidasAnteriores(prev)})
+ const r=reconciliar({previo:prev,cuentaId:c.id,periodo:p,movimientosLibro:l.movimientos,movimientosExtracto:e.movimientos,saldoLibro:l.saldoFinal,saldoExtracto:e.saldoActual,intereses:e.intereses,interesesResumen:e.interesesResumen,saldoInicialLibro:l.saldoAnterior,saldoInicialBanco:e.saldoAnterior,reglas:c.reglasMatching,creadoPor:uid,version:1,partidasAnteriores:derivarPartidasAnteriores(prev)})
  await guardarCargaMasiva({...r,archivos:par.map(x=>x.h)})
  listar(prev=>[...prev,c])
  }catch(e){msg(x=>[...x,c.enlace+" · "+e])}

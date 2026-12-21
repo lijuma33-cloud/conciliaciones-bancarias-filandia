@@ -32,6 +32,7 @@ export interface ExtractoNormalizado {
 }
 
 export interface LibroNormalizado {
+  cuentaLibro?:string
   saldoAnterior: number;
   saldoFinal: number;
   totalDebito: number;
@@ -82,6 +83,9 @@ export interface ResultadoConciliacion {
   ciclo?: string;
   toleranciaCierre?:number
   diferenciaApertura?:number
+  apertura?:{libro?:number,banco?:number,previo?:{version:number,ciclo?:string,libro:number,banco:number,ajuste:number}}
+  libroOriginal?:string
+  regularizaciones?:{antes:PartidaAnterior,despues:PartidaAnterior|null,motivo:string,usuario:string,uid:string,fecha:string,efecto:number}[]
   interesesMes?:number
   interesesResumen?:number
   abonosIntereses?:Movimiento[]

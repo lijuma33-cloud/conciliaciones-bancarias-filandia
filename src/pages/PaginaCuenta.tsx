@@ -1,3 +1,5 @@
+import {Continuidad,Regularizar} from "../components/Continuidad"
+import {indicadores} from "../engine/continuidad"
 import {filtrarPorTipo} from "../utils/filtroPartidas"
 import {detalleImpresion} from "../utils/detalleImpresion"
 import {EditorPartida} from "../components/EditorPartida"
@@ -82,6 +84,7 @@ export function PaginaCuenta() {
   const [interesesManual, setInteresesManual] = useState("");
   const [advertenciasParseo, setAdvertenciasParseo] = useState<string[]>([]);
   const [partidasAnteriores, setPartidasAnteriores] = useState<PartidaAnterior[]>([]);
+  const [previo,guardarPrevio]=useState<ResultadoConciliacion|null>(null)
   const [actual, guardarResultado] = useState<ResultadoConciliacion | null>(null);
   const [edicion,editar]=useState<ResultadoConciliacion|null>(null)
   const resultado=edicion??actual
@@ -176,13 +179,13 @@ export function PaginaCuenta() {
     const trabajo={revision:null as string|null,pendiente:Promise.resolve(),clave}
     cola.current=trabajo
     filtrarTipos({});fechaPartida("");setMostrarVistaPrevia(false);setClaseTipo({});setClaseMotivo({});setJustificacion("");setAdvertenciasParseo([]);setAdvertenciasImportacion([])
-    editar(null);recuperado.current=null;guardarBase(null);setResultado(null);setBorrador(null);historial([]);avisar("");filtrar("");setError(null)
+    guardarPrevio(null);editar(null);recuperado.current=null;guardarBase(null);setResultado(null);setBorrador(null);historial([]);avisar("");filtrar("");setError(null)
     setSelLibro(new Set());setSelExtracto(new Set());setSelPartidas(new Set());setPartidasAnteriores([])
     setExtracto(null);setLibro(null);hash({libro:"",extracto:""});setSaldoExtractoManual("");setInteresesManual("")
     const periodoBuscado = `${anio}-${String(mes).padStart(2, "0")}`;
     Promise.all([obtenerUltimaConciliacion(cuentaId, periodoBuscado),obtenerUltimaConciliacion(cuentaId,periodoAnterior(periodoBuscado))]).then(([r,prev])=>{
       if(!activo)return
-      guardarBase(r);guardarResultado(r)
+      guardarPrevio(prev);guardarBase(r);guardarResultado(r)
       if(perfil)recuperar(perfil.uid,cuentaId,periodoBuscado,r?.ciclo).then(d=>{
         if(!activo)return
         trabajo.revision=d?.revision??null
@@ -250,7 +253,10 @@ export function PaginaCuenta() {
     const anterior=base;
     const tarea=cola.current;
     try{
-      const avisos=validar(cuenta,periodo,libro,cuenta.sinExtracto?null:extracto,await obtenerUltimaConciliacion(cuenta.id,periodoAnterior(periodo)))
+      const ultima=await obtenerUltimaConciliacion(cuenta.id,periodoAnterior(periodo))
+      if(ultima?.version!==previo?.version||ultima?.ciclo!==previo?.ciclo)throw Error("El cierre anterior cambió. Guarde su trabajo y vuelva a abrir el período.")
+      const avisos=validar(cuenta,periodo,libro,cuenta.sinExtracto?null:extracto,previo)
+      if(previo?.ajusteAproximacion?.valor)avisos.push("Ajuste previo "+fmtCOP(previo.ajusteAproximacion.valor)+". Revise su efecto en la apertura.")
       if(tarea!==cola.current)return
       if(anterior?.archivos?.some(h=>h&&Object.values(hashes).includes(h)))avisos.push("Archivo ya usado en la última versión")
       if(!confirm([...avisos,...advertenciasParseo,"Confirme que el libro corresponde a "+cuenta.enlace+" · "+periodo].join("\n")))return
@@ -258,6 +264,7 @@ export function PaginaCuenta() {
     const version = (anterior?.version ?? 0) + 1;
 
     const res = reconciliar({
+      previo,
       cuentaId: cuenta.id,
       periodo,
       movimientosExtracto: cuenta.sinExtracto ? [] : extracto!.movimientos,
@@ -763,6 +770,8 @@ export function PaginaCuenta() {
     }
   }
 
+  const desglose=resultado?indicadores(resultado):null
+  const puedeRegularizar=perfil?.rol==="administrador"&&!bloqueado&&!edicion&&!conflicto&&!selPartidas.size&&!selExtracto.size&&!selLibro.size
   const ocupada=!!edicion||guardando||borrando||conflicto||cargandoPeriodo||leyendo>0||importando||!!borrador
   const seleccion=calcularCruceSeleccion()
   const incompletas=mostrarVistaPrevia&&resultado?resultado.partidasConciliatorias.map(p=>({p,...detalleImpresion(p,resultado)})).filter(d=>!d.fecha||!d.descripcion):[]
@@ -805,7 +814,7 @@ export function PaginaCuenta() {
         </div>}
         {edicion&&<strong>Edición de cruce · confirme o cancele abajo</strong>}
       </div>
-      <div className="barraControl no-imprimir">{periodo} · {base?.etapa||"Elaboración"} · Diferencia {fmtCOP(resultado?.saldoPendiente??0)} · {conflicto?"Revise el historial antes de continuar.":mensaje}
+      <div className="barraControl no-imprimir">{periodo} · {base?.etapa||"Elaboración"} · {desglose&&desglose.heredada!=null&&<>Heredada {fmtCOP(desglose.heredada)} · Mes proyectado {fmtCOP(desglose.mes!)} · </>}Diferencia actual {fmtCOP(resultado?.saldoPendiente??0)} · {conflicto?"Revise el historial antes de continuar.":mensaje}
       {base?.nota&&<p>{base.nota}</p>}
       {borrador&&!bloqueado&&<button onClick={()=>{setResultado(borrador);setBorrador(null);avisar('Borrador recuperado')}}>Recuperar borrador</button>}
       {borrador&&!bloqueado&&<button onClick={()=>{if(confirm("¿Continuar con la versión guardada? El próximo cambio reemplazará su borrador."))setBorrador(null)}}>Continuar sin recuperar</button>}
@@ -872,6 +881,7 @@ export function PaginaCuenta() {
       {mostrarContador&&seleccion&&<ContadorCruce justificacion={justificacion} escribir={setJustificacion} c={seleccion} editando={!!edicion}
         ocupado={guardando||borrando||conflicto} confirmar={()=>confirmarCruceManual()} cancelar={limpiarSeleccion}
         quitar={(origen,id)=>origen==="extracto"?toggleSelExtracto(id):origen==="libro"?toggleSelLibro(id):toggleSelPartida(id)}/>}
+      {!edicion&&!cargandoPeriodo&&<Continuidad key={clave+"-"+(previo?.version??0)} r={resultado} prev={previo} periodo={periodo} numero={cuenta.numeroCuenta} libro={libro?.saldoAnterior} banco={extracto?.saldoAnterior}/>}
       <fieldset ref={pasos} key={clave} disabled={bloqueado||guardando||borrando||cargandoPeriodo||!!borrador||leyendo>0||importando}>
       <Paso titulo="Archivos del período" detalle={periodo} abierto={!resultado}><div className="dropzone">
         <label>
@@ -1276,9 +1286,10 @@ export function PaginaCuenta() {
               </Paso>
               {partidasDisponibles.length > 0 && (
                 <Paso titulo="Partidas anteriores sin cruzar" detalle={partidasDisponibles.length+" · "+selPartidas.size+" seleccionadas"}>
+                  {puedeRegularizar&&<p className="ayuda">Regularizar permite corregir el valor, cambiar el tipo o retirar una partida del período actual. Debe indicar el soporte y guardar la conciliación. El cierre anterior se conserva.</p>}
                   {sinCruzar.control}
                   <table>
-                    <thead><tr><th></th><th>Tipo</th><th>Descripción</th><th>Valor</th></tr></thead>
+                    <thead><tr><th></th><th>Tipo</th><th>Descripción</th><th>Valor</th>{puedeRegularizar&&<th>Regularización</th>}</tr></thead>
                     <tbody>
                       {sinCruzar.visibles.map((p) => (
                         <tr key={p.id} className={selPartidas.has(p.id) ? "fila-seleccionada" : ""}>
@@ -1286,6 +1297,7 @@ export function PaginaCuenta() {
                             <input type="checkbox" checked={selPartidas.has(p.id)} onChange={() => toggleSelPartida(p.id)} />
                           </td>
                           <td>{p.tipo}</td><td>{p.descripcion}</td><td>{fmtCOP(p.valorAbsoluto)}</td>
+                          {puedeRegularizar&&<td>{p.id.startsWith("prev-")&&<Regularizar key={p.id+"-"+resultado.regularizaciones?.length} r={resultado} p={p} perfil={perfil!} aplicar={setResultado}/>}</td>}
                         </tr>
                       ))}
                     </tbody>
