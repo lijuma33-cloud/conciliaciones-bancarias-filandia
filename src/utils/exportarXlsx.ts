@@ -1,3 +1,4 @@
+import { calcularTotales } from "../engine/totales";
 // ══════════════════════════════════════════════════════════════════
 // Genera el XLSX de evidencia con la MISMA estructura que el formato
 // impreso RE-GF-07: membrete, tabla CONCEPTO/LIBROS/EXTRACTO por
@@ -12,7 +13,7 @@
 import * as XLSX from "xlsx";
 import { ENTIDAD } from "../config/entidad";
 import type { Cuenta, PartidaAnterior, ResultadoConciliacion } from "../types/domain";
-import type { Firmante } from "../components/FormatoImpresion";
+import { fmtFechaCorta, type Firmante } from "../components/FormatoImpresion";
 import { fmtCOP } from "./normalizacion";
 
 const ETIQUETA_TIPO: Record<PartidaAnterior["tipo"], string> = {
@@ -23,9 +24,6 @@ const ETIQUETA_TIPO: Record<PartidaAnterior["tipo"], string> = {
   PBNL: "Pagos en Bancos y no Libros",
 };
 const ORDEN_TIPO: PartidaAnterior["tipo"][] = ["REND", "CLNB", "CBNL", "PLNB", "PBNL"];
-const SIGNO_TIPO: Record<PartidaAnterior["tipo"], 1 | -1> = {
-  REND: 1, CBNL: 1, PLNB: 1, CLNB: -1, PBNL: -1,
-};
 
 export function exportarConciliacionXlsx(
   cuenta: Cuenta,
@@ -33,9 +31,8 @@ export function exportarConciliacionXlsx(
   firmantes: Firmante[] = []
 ) {
   const porTipo = (tipo: PartidaAnterior["tipo"]) => resultado.partidasConciliatorias.filter((p) => p.tipo === tipo);
-  const totalTipo = (tipo: PartidaAnterior["tipo"]) => porTipo(tipo).reduce((s, p) => s + p.valorAbsoluto, 0);
-  const sumasIgualesLibros =
-    resultado.saldoLibro + ORDEN_TIPO.reduce((acc, t) => acc + SIGNO_TIPO[t] * totalTipo(t), 0);
+  const ajusteAprox = resultado.ajusteAproximacion?.valor ?? 0;
+  const { totalTipo, sumasIgualesLibros, saldoPendiente } = calcularTotales(resultado);
 
   const filas: (string | number)[][] = [
     [ENTIDAD.encabezado1],
@@ -55,13 +52,14 @@ export function exportarConciliacionXlsx(
   for (const tipo of ORDEN_TIPO) {
     filas.push([ETIQUETA_TIPO[tipo], fmtCOP(totalTipo(tipo)), "—"]);
     for (const p of porTipo(tipo)) {
-      filas.push([`   ${p.descripcion}`, fmtCOP(p.valorAbsoluto), ""]);
+      filas.push([`   ${p.fecha ? `${fmtFechaCorta(p.fecha, resultado.periodo)} — ` : ""}${p.descripcion}`, fmtCOP(p.valorAbsoluto), ""]);
     }
   }
 
+  if (resultado.ajusteAproximacion) filas.push(["Ajuste por aproximación", fmtCOP(ajusteAprox), "—"]);
   filas.push(
     ["SUMAS IGUALES", fmtCOP(sumasIgualesLibros), fmtCOP(resultado.saldoExtracto)],
-    ["DIFERENCIA (debe ser $ 0,00)", fmtCOP(resultado.saldoPendiente), fmtCOP(resultado.saldoPendiente)],
+    ["DIFERENCIA (debe ser $ 0,00)", fmtCOP(saldoPendiente), fmtCOP(saldoPendiente)],
     [],
     []
   );
@@ -86,4 +84,61 @@ export function exportarConciliacionXlsx(
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Conciliación");
   XLSX.writeFile(wb, `Conciliacion_${cuenta.id}_${resultado.periodo}_v${resultado.version}.xlsx`);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Relación de partidas NO cruzadas (banco, libro y partidas anteriores)
+// para facilitar el cruce manual en Excel. Valores NUMÉRICOS (se pueden
+// filtrar, ordenar y sumar), con columna "Cruce #" para marcar a mano
+// qué partidas van juntas.
+// ══════════════════════════════════════════════════════════════════
+export function exportarPartidasNoCruzadasXlsx(
+  cuenta: Cuenta,
+  resultado: ResultadoConciliacion,
+  partidasAnteriores: PartidaAnterior[]
+) {
+  const FMT = "#,##0.00;[Red]-#,##0.00";
+  const construirHoja = (encabezados: string[], filas: (string | number)[][]) => {
+    const ws = XLSX.utils.aoa_to_sheet([encabezados, ...filas]);
+    const n = filas.length;
+    // Columna C = Valor: formato numérico + fila de total con SUM.
+    for (let r = 2; r <= n + 1; r++) {
+      const c = ws[`C${r}`];
+      if (c) c.z = FMT;
+    }
+    const total = filas.reduce((s, f) => s + (typeof f[2] === "number" ? f[2] : 0), 0);
+    ws[`A${n + 2}`] = { t: "s", v: "TOTAL" };
+    ws[`C${n + 2}`] = { t: "n", v: total, f: n > 0 ? `SUM(C2:C${n + 1})` : undefined, z: FMT };
+    ws["!ref"] = `A1:E${n + 2}`;
+    ws["!cols"] = [{ wch: 14 }, { wch: 60 }, { wch: 18 }, { wch: 10 }, { wch: 30 }];
+    if (n > 0) ws["!autofilter"] = { ref: `A1:E${n + 1}` };
+    return ws;
+  };
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    construirHoja(
+      ["Fecha", "Descripción (banco)", "Valor", "Cruce #", "Observación"],
+      resultado.pendientesExtracto.map((m) => [m.fecha, m.descripcion, m.valor, "", ""])
+    ),
+    "Banco"
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    construirHoja(
+      ["Fecha", "Descripción (libro)", "Valor", "Cruce #", "Observación"],
+      resultado.pendientesLibro.map((m) => [m.fecha, m.descripcion, m.valor, "", ""])
+    ),
+    "Libro"
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    construirHoja(
+      ["Tipo", "Descripción (partida anterior)", "Valor", "Cruce #", "Observación"],
+      partidasAnteriores.map((p) => [p.tipo, p.descripcion, p.valorAbsoluto, "", ETIQUETA_TIPO[p.tipo]])
+    ),
+    "Partidas anteriores"
+  );
+  XLSX.writeFile(wb, `PartidasNoCruzadas_${cuenta.id}_${resultado.periodo}.xlsx`);
 }

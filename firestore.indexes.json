@@ -1,0 +1,10 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "versiones",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "version", "order": "DESCENDING" }]
+    }
+  ],
+  "fieldOverrides": []
+}

@@ -75,39 +75,74 @@ service cloud.firestore {
 
     match /cuentas/{cuentaId} {
       allow read: if tieneAccesoACuenta(cuentaId);
-      allow write: if esAdmin();
+      allow create, update: if esAdmin();
 
       match /conciliaciones/{periodo} {
         allow read: if tieneAccesoACuenta(cuentaId);
-        // Crear (primera versión del período): un no-admin no puede crearla
-        // ya marcada como verificada.
-        allow create: if tieneAccesoACuenta(cuentaId) &&
-          (esAdmin() || request.resource.data.get("verificado", false) == false);
-        // Actualizar: cualquiera con acceso puede guardar cambios, pero
-        // solo un administrador puede tocar el campo "verificado".
-        allow update: if tieneAccesoACuenta(cuentaId) && soloAdminCambiaVerificado();
-        allow delete: if esAdmin();
+        function etapaNueva(){
+          return request.resource.data.get("etapa","Elaboración");
+        }
+        function editable(){
+          return etapaNueva() in ["Elaboración","Revisión"];
+        }
+        function pasoValido(){
+          let etapa = resource.data.get("etapa","Elaboración");
+          return (etapa in ["Elaboración","Devuelta"] && editable()) ||
+            (esAdmin() && (
+              (etapa == "Revisión" && etapaNueva() == "Aprobada") ||
+              (etapa == "Aprobada" && etapaNueva() == "Cerrada") ||
+              (etapa in ["Revisión","Aprobada","Cerrada"] && etapaNueva() == "Devuelta" && request.resource.data.nota.size() > 0)
+            ));
+        }
+        function nuevaVersion(){
+          let id = request.resource.data.ultimaId;
+          let v = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/versiones/$(id);
+          let datos = getAfter(v).data;
+          return !get(/databases/$(database)/documents/cuentas/$(cuentaId)).data.get("archivada",false) &&
+            !exists(v) && datos.saldoPendiente == request.resource.data.saldoPendiente &&
+            datos.saldoLibro == request.resource.data.saldoLibro &&
+            datos.saldoExtracto == request.resource.data.saldoExtracto &&
+            datos.get("verificado",false) == request.resource.data.get("verificado",false) &&
+            datos.estado == request.resource.data.estado && datos.version == request.resource.data.version &&
+            datos.get("etapa","Elaboración") == etapaNueva();
+        }
+        allow create: if estaActivo() && editable() && nuevaVersion() &&
+          request.resource.data.version == 1 && !request.resource.data.get("archivada",false) &&
+          (esAdmin() || !request.resource.data.get("verificado",false));
+        allow update: if (esAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["archivada"]) &&
+          resource.data.get("etapa","Elaboración") in ["Elaboración","Devuelta"]) ||
+          (estaActivo() && soloAdminCambiaVerificado() && pasoValido() && nuevaVersion() &&
+          resource.data.get("archivada",false) == false && request.resource.data.get("archivada",false)==false &&
+          request.resource.data.version == resource.data.get("version",0)+1);
 
         match /versiones/{versionId} {
+          function enlazada(){
+            let ref = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo);
+            return getAfter(ref).data.ultimaId == versionId &&
+              getAfter(ref).data.version == request.resource.data.version &&
+              request.resource.data.cuentaId == cuentaId && request.resource.data.periodo == periodo;
+          }
           allow read: if tieneAccesoACuenta(cuentaId);
-          // Cada versión es el registro real de la conciliación (incluye
-          // "verificado"): un no-admin no puede crear una versión ya
-          // marcada como verificada — mismo control que en el puntero
-          // de arriba, aplicado aquí también porque es la fuente real
-          // que se lee (obtenerUltimaConciliacion lee de "versiones",
-          // no del puntero).
-          allow create: if tieneAccesoACuenta(cuentaId) &&
-            (esAdmin() || request.resource.data.get("verificado", false) == false);
-          // Inmutable para todos (nadie edita una versión ya guardada),
-          // pero un administrador SÍ puede borrarla por completo — es la
-          // única forma de deshacer una conciliación montada/guardada
-          // por error (queda registrado en /trazabilidad).
-          allow update: if false;
-          allow delete: if esAdmin();
+          allow create: if estaActivo() && enlazada() &&
+            (esAdmin() || !request.resource.data.get("verificado",false));
+          allow update, delete: if false;
         }
       }
     }
 
+    match /usuarios/{uid}/borradores/{id} {
+      allow read, delete: if estaActivo() && request.auth.uid == uid;
+      allow create, update: if estaActivo() && request.auth.uid == uid &&
+        request.resource.data.r.cuentaId + "_" + request.resource.data.r.periodo == id &&
+        request.resource.data.base is int && request.resource.data.revision is string;
+    }
+    match /gestiones/{id} {
+      allow read: if estaActivo();
+      allow create: if estaActivo() && request.resource.data.uid == request.auth.uid &&
+        request.resource.data.creada == request.time && request.resource.data.k is string &&
+        request.resource.data.nota is string && request.resource.data.responsable is string;
+      allow update, delete: if false;
+    }
     match /trazabilidad/{eventoId} {
       allow read: if esAdmin();
       allow create: if estaActivo();

@@ -1,0 +1,144 @@
+import {gestiones,registrarGestion,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
+import {useSearchParams} from "react-router-dom"
+import {useState,useEffect} from "react"
+import {Link} from "react-router-dom"
+import * as XLSX from "xlsx"
+import {registrarTrazabilidad,listarCuentas,obtenerUltimaConciliacion,periodoAnterior,papelera,historicoDeCuenta} from "../firebase/datos"
+import {useAuth} from "../firebase/AuthContext"
+import {derivarPartidasAnteriores} from "../engine/partidasAnteriores"
+import {fmtCOP as cop} from "../utils/normalizacion"
+import type {Cuenta,ResultadoConciliacion as R} from "../types/domain"
+import {Lote} from "./Lote"
+type Fila={c:Cuenta,r:R|null,h:{periodo:string,estado?:string}[]}
+const hoy=new Date()
+const inicial=new Date(hoy.getFullYear(),hoy.getMonth()-1,15).toISOString().slice(0,7)
+const url=(id:string,p:string)=>"/cuentas/"+id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)
+const suma=(ns:number[])=>ns.reduce((a,b)=>a+b,0)
+const leer=(k:string)=>JSON.parse(localStorage.getItem(k)||"[]")
+function Seguimiento({k,lista}:{k:string,lista:Gestion[]}){
+ const ultimo=lista[0],{perfil}=useAuth()
+ const [ocupado,guardar]=useState(false)
+ return <details><summary>{ultimo?.responsable||"Gestionar"} · {ultimo?.solucion||ultimo?.plazo}</summary>
+ <form onSubmit={async e=>{e.preventDefault();const form=e.currentTarget
+ const g=Object.fromEntries(new FormData(form)) as Record<string,string>
+ guardar(true)
+ try{await registrarGestion({responsable:g.responsable,nota:g.nota,plazo:g.plazo,solucion:g.solucion,soporte:g.soporte,k,uid:perfil!.uid,autor:perfil!.nombre,fecha:new Date().toLocaleString("es-CO")});(form.elements.namedItem("nota") as HTMLInputElement).value=""}
+ catch(e){alert("No se pudo registrar la gestión. "+String(e))}finally{guardar(false)}}}>
+ <input name="responsable" required placeholder="Responsable" defaultValue={ultimo?.responsable}/>
+ <input name="nota" required placeholder="Observaciones"/><input name="soporte" type="url" placeholder="Enlace al soporte"/>
+ <label>Compromiso<input type="date" name="plazo" defaultValue={ultimo?.plazo}/></label>
+ <label>Solución<input type="date" name="solucion"/></label><button disabled={ocupado}>Registrar gestión</button></form>
+ {lista.map((g,i)=><p key={i}>{g.fecha} · {g.autor} · {g.responsable} · {g.nota} · {g.plazo} {g.solucion} {g.soporte?.startsWith("https://")&&<a href={g.soporte} target="_blank" rel="noreferrer">Soporte</a>}</p>)}</details>
+}
+export function Centro(){
+ const {perfil}=useAuth(),uid=perfil!.uid
+ const [params,setParams]=useSearchParams()
+ const [p,periodo]=useState(()=>/^\d{4}-(0[1-9]|1[0-2])$/.test(params.get("periodo")||"")?params.get("periodo")!:inicial),[filas,set]=useState<Fila[]>([]),[error,err]=useState(""),[n,cambio]=useState(0)
+ const tab=params.get("vista")||"Resumen"
+ const ir=(vista:string)=>setParams({vista,periodo:p})
+ const [mapa,verGestiones]=useState(new Map<string,Gestion[]>())
+ const [borradores,verBorradores]=useState<Borrador[]>([])
+ const [cargando,cargar]=useState(true)
+ useEffect(()=>gestiones(verGestiones,e=>err("No se pudo cargar el seguimiento. "+e.message)),[])
+ useEffect(()=>listarBorradores(uid,verBorradores,e=>err("No se pudieron cargar los borradores. "+e.message)),[uid])
+ const [q,buscar]=useState(""),[pregunta,preguntar]=useState("")
+ useEffect(()=>buscar(""),[tab])
+ const [anual,mostrarAnual]=useState("")
+ const [pap,recuperar]=useState<Awaited<ReturnType<typeof papelera>>>([])
+ const [limites,ajustar]=useState<number[]>(()=>leer("rangos:"+uid).length?leer("rangos:"+uid):[30,60,90])
+ const refrescar=()=>cambio(x=>x+1)
+ useEffect(()=>{
+ let ok=true;err("");set([]);cargar(true)
+ if(!p)return
+ ;(async()=>{
+ const cuentas=(await listarCuentas()).filter(c=>!c.periodoInicio||c.periodoInicio<=p)
+ const rows:Fila[]=[]
+ for(let i=0;i<cuentas.length;i+=8){
+ if(!ok)return
+ rows.push(...await Promise.all(cuentas.slice(i,i+8).map(async c=>{
+ const [r,h]=await Promise.all([obtenerUltimaConciliacion(c.id,p),historicoDeCuenta(c.id)])
+ return {c,r,h}
+ })))
+ }
+ if(ok){set(rows);cargar(false)}
+ })().catch(e=>ok&&(cargar(false),err(String(e))))
+ return ()=>{ok=false}
+ },[p])
+ useEffect(()=>{if(tab==="Papelera"&&perfil?.rol==="administrador")papelera().then(recuperar).catch(e=>err(String(e)))},[tab,n])
+ const partidas=filas.flatMap(({c,r})=>derivarPartidasAnteriores(r).map(a=>{
+ const dias=a.fecha&&/^\d{4}-\d\d-\d\d$/.test(a.fecha)?Math.floor((Date.now()-Date.parse(a.fecha+"T00:00:00"))/86400000):NaN
+ const k=JSON.stringify([c.id,a.id.replace(/^(prev-arr-)+/,""),a.fecha,a.tipo,a.valorAbsoluto,a.descripcion])
+ const g:Gestion|undefined=mapa.get(k)?.[0]
+ const nivel=isNaN(dias)||dias<0?"Sin fecha válida":dias>limites[2]?"Crítica":dias>limites[1]?"Prioritaria":dias>limites[0]?"Seguimiento":"Reciente"
+ return {c,a,dias,k,nivel,g,vencida:!!g?.plazo&&!g.solucion&&g.plazo<new Date().toLocaleDateString("sv-SE")}
+ })).sort((a,b)=>(b.dias||0)-(a.dias||0))
+ const cerradas=filas.filter(x=>x.r?.estado==="CONCILIADA").length
+ const alertas=filas.filter(x=>!x.r||x.r.estado!=="CONCILIADA"||["Revisión","Devuelta"].includes(x.r.etapa||"")||x.r.pendientesExtracto.length+x.r.pendientesLibro.length>0)
+ const criticas=partidas.filter(x=>x.nivel==="Crítica"||x.vencida)
+ const intereses=suma(filas.map(x=>x.r?.interesesMes??x.r?.intereses??0))
+ const auto=suma(filas.map(x=>x.r?.cruzados.length||0)),manual=suma(filas.map(x=>x.r?.crucesManuales?.length||0))
+ const resumen=filas.map(({c,r})=>({Cuenta:c.enlace,Banco:c.banco,Periodo:p,Estado:r?.estado||"Sin conciliar",Etapa:r?.etapa||"—",Responsable:r?.responsable||"—",Saldo:r?.saldoExtracto,Libro:r?.saldoLibro,Diferencia:r?.saldoPendiente,Intereses:r?.interesesMes??r?.intereses}))
+ const exportar=()=>{
+ const wb=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(resumen),"Cuentas")
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(partidas.map(({c,a,dias,nivel,g})=>({Cuenta:c.enlace,Fecha:a.fecha,Tipo:a.tipo,Concepto:a.descripcion,Valor:a.valorAbsoluto,Días:isNaN(dias)?"":dias,Nivel:nivel,...g}))),"Partidas")
+ XLSX.writeFile(wb,"Informe-"+p+".xlsx")
+ }
+ const meses=[p];while(meses.length<6)meses.unshift(periodoAnterior(meses[0]))
+ const preguntaMin=pregunta.toLowerCase()
+ const numero=preguntaMin.match(/\d[\d., ]*/)?.[0].replace(/\D/g,"")
+ const consultas=numero?filas.filter(({c,r})=>c.numeroCuenta?.replace(/\D/g,"").includes(numero)||c.enlace.includes(numero)||Math.abs(r?.saldoPendiente??0)===Number(numero)):alertas
+ useEffect(()=>{
+ let activo=true
+ mostrarAnual("")
+ if(tab==="Asistente"&&/anual|año/.test(preguntaMin)&&/rendim|inter[eé]s/.test(preguntaMin)){
+ mostrarAnual("Calculando…")
+ ;(async()=>{
+ let total=0, registros=0
+ for(const {c,h} of filas)for(const item of h){
+ if(!activo)return
+ if(item.periodo.startsWith(p.slice(0,4)+"-")){
+ const version=await obtenerUltimaConciliacion(c.id,item.periodo)
+ if(version){total+=version.interesesMes??version.intereses;registros++}
+ }
+ }
+ if(activo)mostrarAnual("Rendimientos de "+p.slice(0,4)+" · "+cop(total)+" en "+registros+" registros de las cuentas incluidas.")
+ })().catch(e=>activo&&mostrarAnual(String(e)))
+ }
+ return ()=>{activo=false}
+ },[tab,filas,p,/anual|año/.test(preguntaMin),/rendim|inter[eé]s/.test(preguntaMin)])
+ const nav=["Resumen","Partidas","Alertas","Carga masiva","Borradores","Asistente",...(perfil?.rol==="administrador"?["Papelera"]:[])]
+ return <div className="centro">
+ <div className="cabeceraGestion"><div><div className="dashboard-eyebrow">SEGUIMIENTO MENSUAL</div><h1>Gestión de conciliaciones</h1></div><div>
+ <input type="month" value={p} onChange={e=>{if(e.target.value){periodo(e.target.value);setParams({vista:tab,periodo:e.target.value},{replace:true})}}}/> <button onClick={exportar} disabled={!filas.length}>Descargar informe Excel</button>
+ </div></div>
+ {cargando&&<p role="status">Consultando el período…</p>}
+ <nav aria-label="Secciones de gestión">{nav.map(t=><button key={t} aria-pressed={t===tab} onClick={()=>{ir(t);buscar("")}}>{t}{t==="Alertas"?" ("+(criticas.length+alertas.length)+")":""}</button>)}</nav>
+ {error&&<p role="alert">{error}</p>}
+ {tab==="Resumen"&&!cargando&&<>
+ <div className="indicadores">
+ {[[filas.length,"Cuentas",""],[cerradas,"Conciliadas","CONCILIADA"],[filas.length-cerradas,"Por conciliar","pendiente"],[filas.length?Math.round(cerradas*100/filas.length)+"%":"—","Cumplimiento",""],[cop(intereses),"Rendimientos",""],[auto+manual?Math.round(100*auto/(auto+manual))+"%":"—","Cruces automáticos",""],[cop(suma(partidas.map(x=>x.a.valorAbsoluto))),"Partidas · valor bruto","Partidas"],[criticas.length,"Críticas o vencidas","Alertas"]].map(([valor,t,f])=><button key={t} onClick={()=>{if(f==="Partidas"||f==="Alertas")ir(f);buscar(f==="Partidas"||f==="Alertas"?"":String(f))}}><b>{valor}</b>{t}</button>)}
+ </div>
+ <div className="indicadores"><section><h3>Conciliadas por mes</h3>{meses.map(m=>{const total=filas.filter(x=>x.h.some(h=>h.periodo===m&&h.estado==="CONCILIADA")).length;return <div key={m}>{m} <progress max={filas.length||1} value={total}/> {total}</div>})}</section>
+ <section><h3>Saldo por banco</h3>{[...new Set(filas.map(x=>x.c.banco))].map(b=><p key={b}>{b} · {cop(suma(filas.filter(x=>x.c.banco===b).map(x=>x.r?.saldoExtracto||0)))}</p>)}</section>
+ <section><h3>Conciliadas por responsable</h3>{[...new Set(resumen.map(x=>x.Responsable))].map(b=>{const a=resumen.filter(x=>x.Responsable===b);return <p key={b}>{b} · {a.filter(x=>x.Estado==="CONCILIADA").length} / {a.length}</p>})}</section></div>
+ <input placeholder="Cuenta, banco, etapa o responsable" value={q} onChange={e=>buscar(e.target.value)}/>
+ <table><thead><tr><th>Cuenta</th><th>Estado</th><th>Etapa</th><th>Responsable</th><th>Diferencia</th></tr></thead><tbody>
+ {resumen.map((x,i)=>(q==="pendiente"?x.Estado!=="CONCILIADA":JSON.stringify(x).toLowerCase().includes(q.toLowerCase()))&&<tr key={i}><td><Link to={url(filas[i].c.id,p)}>{x.Cuenta}</Link></td><td>{x.Estado}</td><td>{x.Etapa}</td><td>{x.Responsable}</td><td>{x.Diferencia!=null?cop(x.Diferencia):"—"}</td></tr>)}</tbody></table></>}
+ {tab==="Alertas"&&<><h2>Requieren atención</h2>{alertas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?.estado||"Sin registro"} · {r?.etapa}</p>)}</>}
+ {["Partidas","Alertas"].includes(tab)&&<>
+ <h2>Antigüedad al día de hoy</h2>
+ <button onClick={()=>{const a=prompt("Límites de días separados por coma",limites.join(","))?.split(",").map(Number);if(a&&a.length===3&&a.every((v,i)=>Number.isInteger(v)&&v>(a[i-1]||0))){ajustar(a);localStorage.setItem("rangos:"+uid,JSON.stringify(a))}}}>Rangos · {limites.join(" / ")} días</button>
+ <input placeholder="Filtrar partidas" value={q} onChange={e=>buscar(e.target.value)}/>
+ <table><thead><tr><th>Cuenta</th><th>Origen</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
+ {(tab==="Alertas"?criticas:partidas).filter(x=>[x.c.enlace,x.a.descripcion,x.nivel,x.g?.responsable].join(" ").toLowerCase().includes(q.toLowerCase())).map(({c,a,k,dias,nivel,vencida})=><tr key={k}><td><Link to={url(c.id,p)}>{c.enlace}</Link></td><td>{a.fecha||"—"}</td><td>{a.tipo} · {a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)?"—":dias}</td><td>{nivel}{vencida?" · Vencida":""}</td><td><Seguimiento k={k} lista={mapa.get(k)||[]}/></td></tr>)}</tbody></table></>}
+ {tab==="Carga masiva"&&!cargando&&<Lote key={p} cuentas={filas.map(x=>x.c)} p={p} uid={uid} refrescar={refrescar}/>}
+ {tab==="Borradores"&&<section><h2>Mis borradores</h2><p>Solo tú puedes ver estos borradores. Recupera el trabajo desde la cuenta correspondiente.</p>{!borradores.length&&"Sin borradores"}{borradores.map(({revision,r,fecha,base})=><article className="filaBorrador" key={revision}><div><strong>{filas.find(x=>x.c.id===r.cuentaId)?.c.enlace||r.cuentaId} · {r.periodo}</strong><p>Versión base {base} · Diferencia {cop(r.saldoPendiente)} · {new Date(fecha).toLocaleString()}</p></div><Link to={url(r.cuentaId,r.periodo)}>Abrir cuenta</Link>
+ <a href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(r,null,2))} download={"borrador-"+r.cuentaId+"-"+r.periodo+".json"}>Descargar copia</a>
+ <button onClick={async()=>{if(confirm("¿Descartar este borrador personal? Las versiones guardadas se conservan."))try{await quitarBorrador(uid,r.cuentaId,r.periodo,revision)}catch(e){err(String(e))}}}>Descartar</button></article>)}</section>}
+ {tab==="Papelera"&&perfil?.rol==="administrador"&&<><h2>Elementos archivados</h2>{!pap.length&&"Papelera vacía"}{pap.map((a,i)=><p key={i}>{a.nombre} <button onClick={async()=>{try{await a.restaurar();await registrarTrazabilidad({uid,accion:"restaurar",detalle:a.nombre}).catch(()=>alert("Se restauró el registro, pero no se pudo registrar el evento."));location.reload()}catch(e){err(String(e))}}}>Restaurar</button></p>)}</>}
+ {tab==="Asistente"&&<><h2>Consultar el período</h2><input placeholder="Pregunte por diferencias, rendimientos, pendientes o partidas antiguas" value={pregunta} onChange={e=>preguntar(e.target.value)}/>
+ <div className="preguntas">{["¿Qué cuentas faltan?","Partidas más antiguas","Rendimientos del año","Diferencias"].map(t=><button key={t} onClick={()=>preguntar(t)}>{t}</button>)}</div>
+ {anual?<p>{anual}</p>:/rendim|inter[eé]s/.test(preguntaMin)?<p>Rendimientos de {p} · {cop(intereses)} según las versiones guardadas.</p>:/antig|partida/.test(preguntaMin)?partidas.slice(0,10).map(x=><p key={x.k}><Link to={url(x.c.id,p)}>{x.c.enlace}</Link> · {x.a.descripcion} · {x.a.fecha} · {cop(x.a.valorAbsoluto)}</p>):/difer|pend|falta|novedad/.test(preguntaMin)?!consultas.length?<p>Sin coincidencias para este período.</p>:consultas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?"Banco "+cop(r.saldoExtracto)+" · Libro "+cop(r.saldoLibro)+" · Diferencia "+cop(r.saldoPendiente)+" · Posibles coincidencias por valor absoluto "+[...r.pendientesLibro,...r.pendientesExtracto].filter(m=>Math.abs(m.valor)===Math.abs(r.saldoPendiente)).map(m=>m.descripcion).join(", "):"Sin registro"}</p>):<p>Consultas por palabras clave. Puede descargar el informe del mes en Excel.</p>}</>}
+ </div>
+}

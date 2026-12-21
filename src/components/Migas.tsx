@@ -14,7 +14,10 @@ export function Migas() {
 
   const partes: { texto: string; to?: string }[] = [{ texto: "Inicio", to: "/" }];
 
-  if (location.pathname.startsWith("/usuarios")) {
+  if (location.pathname==="/centro")partes.push({texto:"Gestión mensual"})
+  else if(location.pathname==="/verificaciones")partes.push({texto:"Verificaciones"})
+  else if(location.pathname==="/rendimientos")partes.push({texto:"Rendimientos"})
+  else if (location.pathname.startsWith("/usuarios")) {
     partes.push({ texto: "Usuarios" });
   } else if (cuentaId) {
     partes.push({ texto: nombreCuenta ?? "…", to: `/cuentas/${cuentaId}` });

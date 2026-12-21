@@ -8,6 +8,18 @@ dist/
 *.json
 !package.json
 !package-lock.json
+!/firebase.json
+!/firestore.indexes.json
+!/tsconfig.json
+
+# Archivos bancarios locales y respaldos
+*.xlsx
+*.xls
+*.docx
+*.txt
+*.jsonl
+*.ndjson
+*.zip
 
 # Archivos generados de migración
 out/

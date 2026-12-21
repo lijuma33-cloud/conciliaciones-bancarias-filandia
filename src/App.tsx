@@ -1,10 +1,14 @@
-import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from "react-router-dom";
+import {Navegacion} from "./components/Navegacion"
+import {Centro} from "./pages/Centro"
+import { BrowserRouter, Routes, Route, Navigate, Link } from "react-router-dom";
 import { AuthProvider, useAuth } from "./firebase/AuthContext";
 import { PaginaLogin } from "./pages/PaginaLogin";
 import { PaginaDashboard } from "./pages/PaginaDashboard";
 import { PaginaCuenta } from "./pages/PaginaCuenta";
 import { PaginaUsuarios } from "./pages/PaginaUsuarios";
 import { PaginaHistorico } from "./pages/PaginaHistorico";
+import { PaginaRendimientos } from "./pages/PaginaRendimientos";
+import { PaginaVerificaciones } from "./pages/PaginaVerificaciones";
 import { Migas } from "./components/Migas";
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
@@ -35,6 +39,7 @@ function RutaProtegida({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if(perfil.estado!=="activo")return <div className="pantalla-login"><div className="tarjeta-login"><h1>Acceso inactivo</h1><p>Solicita la activación al administrador.</p><button onClick={logout}>Cerrar sesión</button></div></div>
   return <>{children}</>;
 }
 
@@ -44,7 +49,7 @@ function iniciales(nombre: string): string {
 
 function Layout({ children }: { children: React.ReactNode }) {
   const { perfil, logout } = useAuth();
-  const location = useLocation();
+
 
   return (
     <div className="layout">
@@ -57,12 +62,7 @@ function Layout({ children }: { children: React.ReactNode }) {
           </span>
         </Link>
 
-        <nav className="nav-principal">
-          <Link to="/" className={location.pathname === "/" ? "activo" : ""}>Dashboard</Link>
-          {perfil?.rol === "administrador" && (
-            <Link to="/usuarios" className={location.pathname === "/usuarios" ? "activo" : ""}>Usuarios</Link>
-          )}
-        </nav>
+        <Navegacion admin={perfil?.rol==="administrador"}/>
 
         {perfil && (
           <div className="usuario-actual">
@@ -83,6 +83,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 function AppRutas() {
   return (
     <Routes>
+      <Route path="/centro" element={<RutaProtegida><Layout><Centro/></Layout></RutaProtegida>}/>
       <Route path="/login" element={<PaginaLogin />} />
       <Route
         path="/"
@@ -105,6 +106,22 @@ function AppRutas() {
         element={
           <RutaProtegida>
             <Layout><PaginaUsuarios /></Layout>
+          </RutaProtegida>
+        }
+      />
+      <Route
+        path="/verificaciones"
+        element={
+          <RutaProtegida>
+            <Layout><PaginaVerificaciones /></Layout>
+          </RutaProtegida>
+        }
+      />
+      <Route
+        path="/rendimientos"
+        element={
+          <RutaProtegida>
+            <Layout><PaginaRendimientos /></Layout>
           </RutaProtegida>
         }
       />

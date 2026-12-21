@@ -1,3 +1,4 @@
+import {verificarSinMovimientos} from "./sinMovimientos"
 // ══════════════════════════════════════════════════════════════════
 // Parser del "Libro" contable exportado desde SIGAM.
 //
@@ -53,6 +54,7 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
   let totalCredito = 0;
   const movimientos: Movimiento[] = [];
   let idx = 0;
+  let filaDudosa=false;
 
   for (let r = 1; r <= maxRow; r++) {
     const a = cell(ws, r, COL.A);
@@ -68,7 +70,8 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
     // porque la fila 1 (títulos de columna: "Cuenta", "Saldo Anterior"...)
     // también tiene texto no nulo en A y G, y sin este chequeo se
     // confundía con una cuenta real, dejando el saldo anterior en cero.
-    const esEncabezado = a != null && typeof g === "number" && h == null;
+    const sinFecha=h==null||String(h).trim()===""
+    const esEncabezado = a != null && typeof g === "number" && sinFecha;
     if (esEncabezado) {
       const sAnt = parseMonto(g) * signo(l);
       const sFin = k != null ? parseMonto(k) * signo(l) : sAnt;
@@ -77,8 +80,9 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
       continue;
     }
 
+    if(sinFecha&&(parseMonto(i)!==0||parseMonto(j)!==0))filaDudosa=true
     // Fila de movimiento: tiene fecha en H.
-    if (h != null) {
+    if (!sinFecha && !/^fecha/i.test(String(h).trim())) {
       const debito = parseMonto(i);
       const credito = parseMonto(j);
       const saldo = k != null ? parseMonto(k) * signo(l) : undefined;
@@ -110,7 +114,8 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
       totalCredito += credito;
       movimientos.push({
         id: `L${idx++}`,
-        fecha: fechaAIso(String(cell(ws, r, COL.H))),
+        fecha: typeof h==="number" && h>30000 && h<90000?new Date(Math.round(h-25569)*86400000).toISOString().slice(0,10):fechaAIso(String(h).trim()),
+        referencia:[a,cell(ws,r,COL.D),cell(ws,r,COL.F)].filter(x=>x!=null&&x!=="").join(" "),
         descripcion: descFinal,
         detalle,
         valor: debito - credito,
@@ -121,6 +126,8 @@ export function parseLibroSigam(wb: XLSX.WorkBook): LibroNormalizado {
     }
   }
 
+  if(saldoAnterior===null)throw Error("No se encontró el encabezado de cuenta de SIGAM. Verifique el libro seleccionado.")
+  if(!movimientos.length)verificarSinMovimientos(saldoAnterior,saldoFinal,[],filaDudosa)
   return {
     saldoAnterior: saldoAnterior ?? 0,
     saldoFinal: saldoFinal ?? saldoAnterior ?? 0,

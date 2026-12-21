@@ -1,3 +1,4 @@
+import { calcularTotales } from "../engine/totales";
 import { ENTIDAD } from "../config/entidad";
 import { fmtCOP } from "../utils/normalizacion";
 import type { Cuenta, PartidaAnterior, ResultadoConciliacion } from "../types/domain";
@@ -10,18 +11,29 @@ const ETIQUETA_TIPO: Record<PartidaAnterior["tipo"], string> = {
   PBNL: "Pagos en Bancos y no Libros",
 };
 const ORDEN_TIPO: PartidaAnterior["tipo"][] = ["REND", "CLNB", "CBNL", "PLNB", "PBNL"];
-// Signo de cada categoría al pasar del saldo de libros al saldo de bancos:
-// REND y CBNL suman; CLNB y PBNL restan; PLNB suma (corregido — antes
-// PLNB/PBNL estaban invertidos).
-const SIGNO_TIPO: Record<PartidaAnterior["tipo"], 1 | -1> = {
-  REND: 1, CBNL: 1, PLNB: 1, CLNB: -1, PBNL: -1,
-};
 
 const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 
 function nombrePeriodo(periodo: string): string {
   const [a, m] = periodo.split("-").map(Number);
   return `${MESES[m - 1]?.replace(/^./, (c) => c.toUpperCase()) ?? m} ${a}`;
+}
+
+/**
+ * Fecha legible dd/mm/aaaa. Acepta ISO (yyyy-mm-dd) o "dd/mm" (en ese caso toma
+ * el año del período; si el mes es posterior al del período, es del año anterior).
+ */
+export function fmtFechaCorta(f?: string, periodo?: string): string {
+  if (!f) return "";
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(f);
+  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  const dm = /^(\d{1,2})\/(\d{1,2})$/.exec(f);
+  if (dm && periodo) {
+    const [a, m] = periodo.split("-").map(Number);
+    const anio = +dm[2] > m ? a - 1 : a;
+    return `${dm[1].padStart(2, "0")}/${dm[2].padStart(2, "0")}/${anio}`;
+  }
+  return f;
 }
 
 export interface Firmante {
@@ -39,11 +51,8 @@ export function FormatoImpresion({
   firmantes: Firmante[];
 }) {
   const porTipo = (tipo: PartidaAnterior["tipo"]) => resultado.partidasConciliatorias.filter((p) => p.tipo === tipo);
-  const totalTipo = (tipo: PartidaAnterior["tipo"]) => porTipo(tipo).reduce((s, p) => s + p.valorAbsoluto, 0);
-
-  const sumasIgualesLibros =
-    resultado.saldoLibro +
-    ORDEN_TIPO.reduce((acc, t) => acc + SIGNO_TIPO[t] * totalTipo(t), 0);
+  const ajusteAprox = resultado.ajusteAproximacion?.valor ?? 0;
+  const { totalTipo, sumasIgualesLibros, saldoPendiente } = calcularTotales(resultado);
 
   return (
     <div className="formato-impresion">
@@ -101,13 +110,20 @@ export function FormatoImpresion({
               </tr>
               {porTipo(tipo).map((p) => (
                 <tr key={p.id} className="fila-detalle">
-                  <td>{p.descripcion}</td>
+                  <td>{p.fecha ? `${fmtFechaCorta(p.fecha, resultado.periodo)} — ` : ""}{p.descripcion}</td>
                   <td>{fmtCOP(p.valorAbsoluto)}</td>
                   <td></td>
                 </tr>
               ))}
             </>
           ))}
+          {resultado.ajusteAproximacion && (
+            <tr className="fila-fuerte">
+              <td>Ajuste por aproximación</td>
+              <td>{fmtCOP(ajusteAprox)}</td>
+              <td>—</td>
+            </tr>
+          )}
           <tr className="fila-sumas">
             <td>SUMAS IGUALES</td>
             <td>{fmtCOP(sumasIgualesLibros)}</td>
@@ -115,8 +131,8 @@ export function FormatoImpresion({
           </tr>
           <tr className="fila-diferencia">
             <td>DIFERENCIA (debe ser $ 0,00)</td>
-            <td>{fmtCOP(resultado.saldoPendiente)}</td>
-            <td>{fmtCOP(resultado.saldoPendiente)}</td>
+            <td>{fmtCOP(saldoPendiente)}</td>
+            <td>{fmtCOP(saldoPendiente)}</td>
           </tr>
         </tbody>
       </table>

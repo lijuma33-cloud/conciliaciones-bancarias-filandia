@@ -1,3 +1,4 @@
+import {fechaOrigen} from "./control"
 // ══════════════════════════════════════════════════════════════════
 // Partidas anteriores del período actual = lo que quedó pendiente en
 // la ÚLTIMA versión guardada del mes anterior: movimientos del banco
@@ -15,7 +16,7 @@ export function derivarPartidasAnteriores(previo: ResultadoConciliacion | null):
 
   const deExtracto: PartidaAnterior[] = previo.pendientesExtracto.map((m) => ({
     id: `prev-ext-${m.id}`,
-    descripcion: m.descripcion,
+    descripcion: m.descripcion, fecha:fechaOrigen(m.fecha||'',previo.periodo),
     tipo: m.valor >= 0 ? "CBNL" : "PBNL",
     valorAbsoluto: Math.abs(m.valor),
     matched: false,
@@ -23,7 +24,7 @@ export function derivarPartidasAnteriores(previo: ResultadoConciliacion | null):
 
   const deLibro: PartidaAnterior[] = previo.pendientesLibro.map((m) => ({
     id: `prev-lib-${m.id}`,
-    descripcion: m.descripcion,
+    descripcion: m.descripcion, fecha:fechaOrigen(m.fecha||'',previo.periodo),
     tipo: m.valor >= 0 ? "CLNB" : "PLNB",
     valorAbsoluto: Math.abs(m.valor),
     matched: false,

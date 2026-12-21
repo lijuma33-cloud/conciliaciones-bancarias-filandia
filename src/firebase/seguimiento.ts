@@ -1,0 +1,51 @@
+import {collection,doc,getDoc,onSnapshot,runTransaction,addDoc,serverTimestamp,orderBy,query} from "firebase/firestore"
+import {db} from "./config"
+import type {ResultadoConciliacion as R} from "../types/domain"
+
+export type Borrador={base:number,r:R,fecha:string,revision:string}
+export type Gestion={fecha:string,responsable:string,nota:string,plazo:string,soporte:string,solucion:string,autor:string,uid:string,k:string}
+const carpeta=(uid:string)=>collection(db,"usuarios",uid,"borradores")
+const ref=(uid:string,id:string,p:string)=>doc(carpeta(uid),id+"_"+p)
+
+export async function recuperar(uid:string,id:string,p:string){
+ return (await getDoc(ref(uid,id,p))).data() as Borrador|undefined
+}
+export function listarBorradores(uid:string,mostrar:(b:Borrador[])=>void,error:(e:Error)=>void){
+ return onSnapshot(query(carpeta(uid),orderBy("fecha","desc")),s=>mostrar(s.docs.map(d=>d.data() as Borrador)),error)
+}
+export function guardarBorrador(uid:string,r:R,base:number,anterior:string|null){
+ const d=ref(uid,r.cuentaId,r.periodo)
+ const revision=crypto.randomUUID()
+ return runTransaction(db,async tx=>{
+   const existente=(await tx.get(d)).data()
+   if((existente?.revision??null)!==anterior)throw Error("El borrador cambió en otra sesión. Recargue antes de continuar.")
+   tx.set(d,{base,r,fecha:new Date().toISOString(),revision})
+   return revision
+ })
+}
+export function quitarBorrador(uid:string,id:string,p:string,revision:string){
+ const d=ref(uid,id,p)
+ return runTransaction(db,async tx=>{
+   if((await tx.get(d)).data()?.revision===revision)tx.delete(d)
+ })
+}
+export function observarPeriodo(id:string,p:string,avisar:(v:number)=>void){
+ return onSnapshot(doc(db,"cuentas",id,"conciliaciones",p),s=>{
+   if(!s.metadata.hasPendingWrites)avisar(s.data()?.version??0)
+ },()=>{})
+}
+export function gestiones(mostrar:(mapa:Map<string,Gestion[]>)=>void,error:(e:Error)=>void){
+ return onSnapshot(query(collection(db,"gestiones"),orderBy("creada","desc")),s=>{
+   const mapa=new Map<string,Gestion[]>()
+   for(const d of s.docs){
+     const {creada,...datos}=d.data()
+     const g=datos as Gestion
+     if(!mapa.has(g.k))mapa.set(g.k,[])
+     mapa.get(g.k)!.push(g)
+   }
+   mostrar(mapa)
+ },error)
+}
+export function registrarGestion(g:Gestion){
+ return addDoc(collection(db,"gestiones"),{...g,creada:serverTimestamp()})
+}

@@ -1,0 +1,175 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import {reconciliar,revertirCruceAutomatico} from "./src/engine/reconciliar"
+import {validar,fechaOrigen} from "./src/engine/control"
+import {derivarPartidasAnteriores} from "./src/engine/partidasAnteriores"
+const mov=(id,valor=500,descripcion="Pago 23456",fecha="2026-03-01")=>({id,valor,descripcion,fecha,matched:false,origen:"libro"})
+const rec=(lib,ext=[mov("e")])=>reconciliar({cuentaId:"1",periodo:"2026-03",movimientosExtracto:ext,movimientosLibro:lib,saldoLibro:500,saldoExtracto:500,intereses:0,partidasAnteriores:[],creadoPor:"prueba",version:1})
+test("Referencia coincidente en ambos órdenes",()=>{
+const l=[mov("b",500,"Otra 33333"),mov("a")]
+for(const lista of [l,[...l].reverse()])assert.equal(rec(lista).cruzados[0].libroIds[0],"a")
+})
+test("Empate no se consume por sumas",()=>assert.equal(rec([mov("a"),mov("b"),mov("c",250),mov("d",250)]).cruzados.length,0))
+test("Dos extractos iguales quedan para revisión",()=>assert.equal(rec([mov("a")],[mov("e"),mov("f")]).pendientesExtracto.length,2))
+test("No cruza signos opuestos",()=>assert.equal(rec([mov("l",-500)]).cruzados.length,0))
+test("Agrupa y revierte sin perder movimientos",()=>{const r=rec([mov("a",200),mov("b",300)]);assert.equal(r.cruzados.length,1);assert.equal(revertirCruceAutomatico(r,0).pendientesLibro.length,2)})
+test("Fecha de arrastre",()=>{assert.equal(fechaOrigen("7","2026-03"),"2026-03-07");assert.equal(derivarPartidasAnteriores(rec([]))[0].fecha,"2026-03-01")})
+const c={numeroCuenta:"123",banco:"Bancolombia"},l={movimientos:[mov("l")],saldoAnterior:0,saldoFinal:500},e={...l,periodo:"Marzo 2026",cuenta:"123",banco:c.banco,saldoActual:500}
+test("Período en texto",()=>assert.deepEqual(validar(c,"2026-03",l,e,null),[]))
+test("Rechaza otro mes",()=>assert.throws(()=>validar(c,"2026-02",l,e,null)))
+test("Rechaza otra cuenta",()=>assert.throws(()=>validar(c,"2026-03",l,{...e,cuenta:"456"},null)))
+test("Rechaza descuadre",()=>assert.throws(()=>validar(c,"2026-03",{...l,saldoFinal:400},e,null)))
+test("Alerta duplicados",()=>assert.match(validar(c,"2026-03",{...l,saldoFinal:1000,movimientos:[mov("l"),mov("k")]},e,null)[0],/duplicados/))
+
+
+import * as XLSX from "xlsx"
+import {parseLibroSigam} from "./src/parsers/parseLibroSigam"
+test("Fechas cortas, completas y seriales de Excel",()=>{
+ assert.equal(fechaOrigen("1/3/26","2026-04"),"2026-03-01")
+ assert.equal(fechaOrigen("1-3-2026","2026-04"),"2026-03-01")
+ assert.equal(fechaOrigen("46023","2026-04"),"2026-01-01")
+ assert.throws(()=>validar(c,"2026-03",l,{...e,movimientos:[mov("a",500,"pago","28/02")]},null))
+})
+test("El comprobante SIGAM desempata importes idénticos",()=>{
+ const wb=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([
+ ["Cuenta",null,null,null,null,null,"Saldo anterior","Fecha","Débito","Crédito","Saldo"],
+ ["111","Banco",null,null,null,null,0,null,null,null,1000,"D"],
+ ["101","Carlos",null,"A",null,"87654",null,"01/03/2026",500,0,500,"D"],
+ ["101","Carlos",null,"A",null,"23456",null,"01/03/2026",500,0,1000,"D"]
+ ]),"SIGAM")
+ const l=parseLibroSigam(wb)
+ assert.equal(l.movimientos.length,2)
+ assert.equal(rec(l.movimientos).cruzados[0].libroIds[0],"L1")
+})
+test("Una hoja desconocida no se acepta como libro",()=>{
+ const wb=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Dato"]]),"Datos")
+ assert.throws(()=>parseLibroSigam(wb))
+})
+
+import {requiereCarga,ultimoMesVencido} from "./src/engine/inicio"
+test("Las cuentas nuevas programadas no requieren migración antes ni después del inicio",()=>{
+ const c={saldoInicialPendiente:true,periodoInicio:"2026-11"}
+ for(const p of ["2026-10","2026-11","2026-12"])assert.equal(requiereCarga(c,false,p),false)
+ assert.equal(ultimoMesVencido(new Date(2027,0,7)),"2026-12")
+})
+test("Se conserva el aviso de migración pendiente solo mientras falta historial",()=>{
+ assert.equal(requiereCarga({saldoInicialPendiente:true},false,"2026-11"),true)
+ assert.equal(requiereCarga({saldoInicialPendiente:true},true,"2026-11"),false)
+ assert.equal(requiereCarga({saldoInicialPendiente:false},false,"2026-11"),false)
+})
+import {clasificarPorNaturaleza,recalcularSaldoPendiente} from "./src/engine/reconciliar"
+import {calcularResto,proyeccion} from "./src/engine/cierre"
+const banco=(...args:Parameters<typeof mov>)=>({...mov(...args),origen:"extracto"})
+const partida=(id,valorAbsoluto,tipo="CBNL")=>({id,valorAbsoluto,tipo,matched:false,descripcion:"Anterior"})
+const ejecutar=(extra={})=>reconciliar({cuentaId:"prueba",periodo:"2026-11",movimientosExtracto:[],movimientosLibro:[],saldoLibro:0,saldoExtracto:0,intereses:0,partidasAnteriores:[],creadoPor:"prueba",version:1,...extra})
+test("Los intereses del detalle se incluyen una sola vez aunque el resumen esté a cero",()=>{
+ for(const intereses of [0,12.53]){
+ const r=ejecutar({intereses,movimientosExtracto:[banco("a",2.52,"ABONO INTERESES CUENTA CTE"),banco("b",10.01,"ABONO INTERESES CUENTA CTE")],saldoExtracto:12.53})
+ assert.equal(r.interesesMes,12.53)
+ assert.equal(r.abonosIntereses.length,2)
+ assert.equal(r.pendientesExtracto.length,0)
+ assert.equal(r.saldoPendiente,0)
+ }
+})
+test("Los débitos de intereses no desaparecen",()=>{
+ const r=ejecutar({movimientosExtracto:[banco("e",-4,"COBRO INTERESES")],saldoExtracto:-4})
+ assert.equal(r.pendientesExtracto.length,1)
+ assert.equal(clasificarPorNaturaleza(r).saldoPendiente,0)
+})
+test("Ni los cruces individuales ni los grupos absorben centavos",()=>{
+ assert.equal(rec([mov("a",499.99)]).cruzados.length,0)
+ assert.equal(rec([mov("a",250),mov("b",250.01)]).cruzados.length,0)
+})
+test("Solo se propone una partida previa única del signo correcto",()=>{
+ const run=partidasAnteriores=>ejecutar({movimientosLibro:[mov("l",60)],partidasAnteriores}).sugerencias.length
+ assert.equal(run([partida("1",30),partida("2",30)]),0)
+ assert.equal(run([partida("1",60,"PBNL")]),0)
+ assert.equal(run([partida("1",60),partida("2",60)]),0)
+ assert.equal(run([partida("1",60)]),1)
+})
+test("CBNL suma al lado del banco. El remanente mantiene los centavos",()=>{
+ const b=[banco("e",362000)],l=[mov("l",361945)]
+ assert.deepEqual(calcularResto(b,l,[partida("p",55)]).restante,{tipo:"CBNL",valor:110})
+ assert.equal(calcularResto(b,l,[partida("p",55,"CLNB")]).restante,null)
+ assert.equal(calcularResto(b,[mov("l",361999.99)],[]).restante.valor,0.01)
+})
+test("Clasificación natural conserva la diferencia de apertura y no oculta faltantes",()=>{
+ for(const dif of [0,-0.63,-73532.23]){
+ const r=ejecutar({saldoInicialBanco:100000,saldoInicialLibro:100000+dif,saldoLibro:100050+dif,saldoExtracto:100080,
+ movimientosExtracto:[banco("e",100),banco("e2",-20)],movimientosLibro:[mov("l",60),mov("l2",-10)]})
+ assert.equal(r.diferenciaApertura,dif)
+ assert.equal(proyeccion(r),dif)
+ const fin=clasificarPorNaturaleza(r)
+ assert.deepEqual(fin.partidasConciliatorias.map(x=>x.tipo),["CBNL","PBNL","CLNB","PLNB"])
+ assert.equal(fin.saldoPendiente,dif)
+ assert.equal(fin.estado==="CONCILIADA",Math.abs(dif)<1)
+ }
+})
+test("Cero neto con movimientos pendientes exige revisión",()=>{
+ const r=ejecutar({movimientosExtracto:[banco("1",200),banco("2",-200)]})
+ assert.notEqual(r.estado,"CONCILIADA")
+ assert.equal(clasificarPorNaturaleza(r).estado,"CONCILIADA")
+})
+
+import {identificarCuenta} from "./src/engine/archivos"
+import {parseExtractoAgrario} from "./src/parsers/parseExtractoAgrario"
+import {parseExtractoBancolombia} from "./src/parsers/parseExtractoBancolombia"
+import {parseExtractoDavivienda} from "./src/parsers/parseExtractoDavivienda"
+
+const ejemplo={id:"a",enlace:"0482-6 Bancolombia Cte",banco:"Bancolombia",numeroCuenta:"123404826"}
+test("Nombres de cuatro cifras, incluidos los ceros y la etiqueta anterior",()=>{
+  for(const c of [ejemplo,{...ejemplo,numeroCuenta:undefined}]){
+    for(const prefijo of ["0482","4826"]){
+      assert.equal(identificarCuenta(prefijo+"_Libros.xlsx",[c]).id,"a")
+      assert.equal(identificarCuenta(prefijo+"_Extractos_Bancolombia.xlsx",[c],{banco:"Bancolombia",cuenta:"123404826"}).id,"a")
+    }
+  }
+  assert.equal(identificarCuenta("123404826_Libro_SIGAM.xlsx",[ejemplo]).id,"a")
+})
+test("No elige arbitrariamente si hay ambigüedad o contradicción",()=>{
+ const otra={...ejemplo,id:"b",numeroCuenta:"567804826"}
+ assert.equal(identificarCuenta("4826_Libros.xlsx",[ejemplo,otra]).id,"")
+ assert.equal(identificarCuenta("9999_Extractos_Bancolombia.xlsx",[ejemplo],{banco:"Bancolombia",cuenta:ejemplo.numeroCuenta}).id,"")
+ assert.equal(identificarCuenta("4826_Extractos_Bancolombia.xlsx",[ejemplo],{banco:"Bancolombia",cuenta:otra.numeroCuenta}).id,"")
+ assert.equal(identificarCuenta("4826_Extractos_Agrario.xls",[ejemplo,{...otra,banco:"Agrario"}],{banco:"Agrario",cuenta:""}).id,"b")
+})
+function planilla(filas){
+ const wb=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(filas),"Datos")
+ return wb
+}
+test("SIGAM sin movimientos conserva el saldo inicial e impide cambios sin soporte",()=>{
+ const libro=(a,b)=>parseLibroSigam(planilla([["Cuenta",null,null,null,null,null,"Saldo anterior","Fecha"],["100","Banco",null,null,null,null,a,null,null,null,b,"D"]]))
+ for(const a of [0,2500.32]){
+   assert.equal(libro(a,a).movimientos.length,0)
+   assert.equal(libro(a,a).saldoFinal,a)
+ }
+ assert.throws(()=>libro(0,100))
+})
+test("Bancolombia sin movimientos verifica abonos y cargos aunque el neto sea cero",()=>{
+ const leer=(a,t)=>parseExtractoBancolombia(planilla([["CLIENTE"],["Ejemplo"],["DESDE"],["2026/10/31","2026/11/30",null,"123404826"],["SALDO ANTERIOR"],[a,t,t,a,0,0,0],["FECHA"],[null,"FIN ESTADO DE CUENTA"]]))
+ for(const a of [0,405.8])assert.equal(leer(a,0).saldoActual,a)
+ assert.throws(()=>leer(0,10))
+ assert.throws(()=>leer(null,0))
+})
+test("Davivienda admite el resumen sin actividad y rechaza datos incompletos",()=>{
+ const txt="INFORME DEL MES: NOVIEMBRE /2026\nSaldo Anterior $ 300.00\nNuevo Saldo $ 300.00\n"
+ for(const t of ["  TOTAL $ 0.00 $ 0.00","Más Créditos $ 0.00\nMenos Débitos $ 0.00","SIN MOVIMIENTOS"]){
+   assert.equal(parseExtractoDavivienda(txt+t).movimientos.length,0)
+ }
+ assert.throws(()=>parseExtractoDavivienda(txt))
+ assert.throws(()=>parseExtractoDavivienda(txt+"  TOTAL $ 1.00 $ 1.00"))
+})
+test("Banco Agrario conserva el saldo, rechaza diferencias y fechas no leídas",async()=>{
+ const leer=(a,b,fila=[])=>parseExtractoAgrario(new File([XLSX.write(planilla([["MES","NOVIEMBRE","AÑO","2026"],["SALDO ANTERIOR",a],["SALDO ACTUAL",b],["DIA","DESCRIPCION","VALOR","SALDO"],fila]),{type:"buffer",bookType:"xlsx"})],"0482_Extractos_Agrario.xlsx"))
+ for(const a of [0,550.45])assert.equal((await leer(a,a)).extracto.saldoActual,a)
+ await assert.rejects(leer(0,10))
+ await assert.rejects(leer(0,0,["31-X","Texto",12,12]))
+})
+test("Un período sin movimientos no elimina las partidas anteriores",()=>{
+ const r=ejecutar({saldoExtracto:55,partidasAnteriores:[partida("prev",55)]})
+ assert.equal(r.partidasConciliatorias.length,1)
+ assert.equal(r.estado,"CONCILIADA")
+})
