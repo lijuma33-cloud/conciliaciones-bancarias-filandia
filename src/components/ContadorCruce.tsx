@@ -1,6 +1,7 @@
 import type {calcularResto} from "../engine/cierre"
 import {fmtCOP} from "../utils/normalizacion"
-export function ContadorCruce({c,editando,confirmar,cancelar,quitar,ocupado}:{
+export function ContadorCruce({c,editando,confirmar,cancelar,quitar,ocupado,justificacion,escribir}:{
+  justificacion:string,escribir:(texto:string)=>void,
   c:ReturnType<typeof calcularResto>,editando:boolean,confirmar:()=>void,cancelar:()=>void,
   quitar:(origen:"extracto"|"libro"|"partida",id:string)=>void,ocupado:boolean
 }){
@@ -21,9 +22,10 @@ export function ContadorCruce({c,editando,confirmar,cancelar,quitar,ocupado}:{
       <span>Libro + partidas<b>{fmtCOP(c.libro)}</b></span>
       <span>{exacto?"✓ Cruce exacto":"Banco − libro"}<b>{fmtCOP(c.diferencia)}</b></span>
     </div>
-    {c.signosOpuestos?<strong>Signos opuestos</strong>:c.restante&&c.cantidad>=2?<span>Resto {c.restante.tipo} · {fmtCOP(c.restante.valor)}</span>:null}
+    {c.signosOpuestos?<strong>Signos opuestos · revisar saldo</strong>:c.restante&&c.cantidad>=2?<span>Resto {c.restante.tipo} · {fmtCOP(c.restante.valor)}</span>:null}
+    <input className="motivo-cruce" value={justificacion} onChange={e=>escribir(e.target.value)} aria-label="Justificación del cruce" placeholder="Justificación (opcional)" />
     <div className="botones-cruce">
-      <button disabled={ocupado||c.cantidad<2||c.signosOpuestos} onClick={confirmar}>
+      <button disabled={ocupado||c.cantidad<2} onClick={confirmar}>
         {editando?"Aplicar cambios":c.restante&&c.cantidad>=2?"Cruzar con saldo":"Confirmar cruce"}
       </button>
       <button onClick={cancelar}>{editando?"Cancelar edición":"Limpiar"}</button>

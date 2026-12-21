@@ -1,6 +1,5 @@
 import {Link} from "react-router-dom"
 import {identificarCuenta} from "../engine/archivos"
-import {recuperar,guardarBorrador} from "../firebase/seguimiento"
 import {useState} from "react"
 import * as XLSX from "xlsx"
 import {parseExtractoAgrario} from "../parsers/parseExtractoAgrario"
@@ -10,10 +9,10 @@ import {parseLibroSigam} from "../parsers/parseLibroSigam"
 import {validar,huella} from "../engine/control"
 import {reconciliar} from "../engine/reconciliar"
 import {derivarPartidasAnteriores} from "../engine/partidasAnteriores"
-import {obtenerUltimaConciliacion,periodoArchivado,periodoAnterior} from "../firebase/datos"
+import {obtenerUltimaConciliacion,guardarCargaMasiva,periodoAnterior} from "../firebase/datos"
 import type {Cuenta,LibroNormalizado,ExtractoNormalizado} from "../types/domain"
 type F={nombre:string,id:string,info?:string,h:string,e?:ExtractoNormalizado,l?:LibroNormalizado,aviso?:string}
-export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:string,refrescar:()=>void}){
+export function Lote({cuentas,p,uid,refrescar,cargando}:{cargando:boolean,cuentas:Cuenta[],p:string,uid:string,refrescar:()=>void}){
  const [creadas,listar]=useState<Cuenta[]>([])
  const [lista,set]=useState<F[]>([]),[ocupado,busy]=useState(false),[log,msg]=useState<string[]>([])
  async function leer(files:FileList){
@@ -52,19 +51,18 @@ export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:st
  const e=par.find(f=>f.e)?.e,l=par.find(f=>f.l)?.l
  if(!e||!l||par.length!==2||c.sinExtracto)throw Error("Requiere un extracto y un libro. Revise la asignación.")
  const actual=await obtenerUltimaConciliacion(c.id,p)
- if(actual||await recuperar(uid,c.id,p))throw Error("Ya hay versión o borrador. Revise individualmente.")
- if(await periodoArchivado(c.id,p))throw Error("Un administrador debe restaurar el período desde la papelera.")
+ if(actual)throw Error("Ya existe una conciliación activa. Abra la cuenta para continuar sin sobrescribirla.")
  const prev=await obtenerUltimaConciliacion(c.id,periodoAnterior(p))
  const avisos=validar(c,p,l,e,prev).concat(par.map(f=>f.aviso||"").filter(Boolean))
- if(avisos.length&&!confirm([c.enlace,...avisos,"¿Crear borrador?"].join("\n")))continue
+ if(avisos.length&&!confirm([c.enlace,...avisos,"¿Guardar la versión 1 con estas advertencias?"].join("\n")))continue
  const r=reconciliar({cuentaId:c.id,periodo:p,movimientosLibro:l.movimientos,movimientosExtracto:e.movimientos,saldoLibro:l.saldoFinal,saldoExtracto:e.saldoActual,intereses:e.intereses,interesesResumen:e.interesesResumen,saldoInicialLibro:l.saldoAnterior,saldoInicialBanco:e.saldoAnterior,reglas:c.reglasMatching,creadoPor:uid,version:1,partidasAnteriores:derivarPartidasAnteriores(prev)})
- await guardarBorrador(uid,{...r,archivos:par.map(x=>x.h)},0,null)
+ await guardarCargaMasiva({...r,archivos:par.map(x=>x.h)})
  listar(prev=>[...prev,c])
  }catch(e){msg(x=>[...x,c.enlace+" · "+e])}
  }
  busy(false);refrescar()
  }
- return <section onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!ocupado)leer(e.dataTransfer.files)}}>
+ return <section onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!ocupado&&!cargando)leer(e.dataTransfer.files)}}>
  <h2>Carga masiva · {p}</h2>
  <div className="guiaArchivos" id="guia-archivos">
    <h3>¿Cómo nombrar los archivos?</h3>
@@ -77,10 +75,10 @@ export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:st
    </dl>
    <p>Se admiten libros y extractos sin movimientos con saldos verificables, incluso en cero. Si varias cuentas coinciden, use <strong>Asignar cuenta</strong>. El número del extracto se verifica antes de procesar.</p>
  </div>
- <p>Arrastre los archivos aquí o selecciónelos juntos. Revise las cuentas antes de procesar.</p>
- <input type="file" aria-label="Libros SIGAM y extractos bancarios" aria-describedby="guia-archivos" multiple disabled={ocupado} accept=".txt,.docx,.xlsx,.xls" onChange={e=>{if(e.target.files)leer(e.target.files);e.target.value=""}}/>
- {lista.map(f=><p key={f.h}>{f.nombre} · {f.e?.banco||"Libro"} {f.e?.periodo} · <strong>{(f.e??f.l)!.movimientos.length||"Sin"} movimientos</strong> {!f.id&&f.info} <select disabled={ocupado} value={f.id} onChange={e=>set(lista.map(x=>x===f?{...x,id:e.target.value}:x))}><option value="">Asignar cuenta</option>{cuentas.map(c=><option key={c.id} value={c.id}>{c.banco} · {c.enlace} {c.numeroCuenta}</option>)}</select></p>)}
- <button disabled={ocupado||!lista.length||lista.some(x=>!x.id)} onClick={procesar}>{ocupado?"Procesando…":"Procesar todas como borradores"}</button>
- {creadas.map(c=><p key={c.id}>{c.enlace} · Borrador creado · <Link to={"/cuentas/"+c.id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)}>Abrir y guardar conciliación</Link></p>)}
+ <p>Arrastre los archivos aquí o selecciónelos juntos. Cada cuenta válida se guarda en Elaboración como versión 1, incluso con diferencias. Las conciliaciones activas se conservan.</p>
+ <input type="file" aria-label="Libros SIGAM y extractos bancarios" aria-describedby="guia-archivos" multiple disabled={cargando||ocupado} accept=".txt,.docx,.xlsx,.xls" onChange={e=>{if(e.target.files)leer(e.target.files);e.target.value=""}}/>
+ {lista.map(f=><p key={f.nombre+f.h}>{f.nombre} · {f.e?.banco||"Libro"} {f.e?.periodo} · <strong>{(f.e??f.l)!.movimientos.length||"Sin"} movimientos</strong> {!f.id&&f.info} <select disabled={cargando||ocupado} value={f.id} onChange={e=>set(lista.map(x=>x===f?{...x,id:e.target.value}:x))}><option value="">Asignar cuenta</option>{cuentas.map(c=><option key={c.id} value={c.id}>{c.banco} · {c.enlace} {c.numeroCuenta}</option>)}</select></p>)}
+ <button disabled={cargando||ocupado||!lista.length||lista.some(x=>!x.id)} onClick={procesar}>{ocupado?"Procesando…":"Guardar versiones iniciales"}</button>
+ {creadas.map(c=><p key={c.id}>{c.enlace} · Versión 1 guardada · <Link to={"/cuentas/"+c.id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)}>Abrir para revisar y ajustar</Link></p>)}
  {log.map((x,i)=><p key={i}>{x}</p>)}</section>
 }

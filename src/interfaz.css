@@ -154,7 +154,28 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .mando-cuenta{position:sticky;top:0;z-index:12;background:#f4f7fb;padding:6px 0}
 .mando-cuenta .barraControl{position:static;margin:5px 0 0;padding:6px 10px}
 .mando-cuenta .atajos-pasos{margin:0}
-.mando-cuenta .guardar-fijo{margin-left:auto;background:#125496;color:white}
+.mando-cuenta .atajos-pasos{gap:5px}
+.atajos-pasos>button,.atajos-pasos>button:first-of-type{background:transparent;color:#3e5a75;border:1px solid #c6d3df;font-size:.8rem;box-shadow:none}
+.herramientas-cuenta{display:flex;flex:1 1 660px;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 8px;background:white;box-shadow:0 2px 7px #16375310;border:1px solid #dce5ef;border-radius:12px}
+.atajos-pasos .herramientas-cuenta button{font-size:.8rem;font-weight:600;border:1px solid transparent;border-radius:8px;background:#e9f1fc;color:#194f85;padding:8px 10px}
+.atajos-pasos .herramientas-cuenta .guardar-fijo{background:#11549b;color:white}
+.atajos-pasos .herramientas-cuenta .verificar-cuenta{background:#f1ecff;color:#58359a}
+.atajos-pasos .herramientas-cuenta .verificar-cuenta[aria-pressed=true]{background:#6044a1;color:white}
+.atajos-pasos .herramientas-cuenta .exportar-cuenta{background:#dff5e9;color:#09613b}
+.atajos-pasos .herramientas-cuenta .boton-peligro{background:#fff5f4;border-color:#f4d2cd;color:#a02c25;margin-left:auto}
+.mando-cuenta .barraControl .enviar-cuenta{background:#08685f;color:#fff}
+.mando-cuenta .atajos-pasos button:not(:disabled):hover{filter:brightness(.93);box-shadow:0 1px 4px #18365620}
+.ayuda-cruce{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.ayuda-cruce button,.ayuda-cruce button:first-of-type,.pagina-cuenta .crear-anterior{font-size:.82rem;color:#164e81;border:1px solid #bfd6ed;background:#f6faff;padding:8px 12px}
+.nueva-anterior .clasificar-partida{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:16px 0}
+.nueva-anterior .clasificar-partida :is(select,input){width:100%;padding:10px;font-size:.92rem}
+.nueva-anterior .clasificar-partida button{background:#11549b;color:white}
+.contador-cruce .motivo-cruce{width:175px;max-width:100%;font-size:.8rem;padding:8px;border:1px solid #c2d6eb;border-radius:7px}
+@media(max-width:740px){
+ .mando-cuenta .herramientas-cuenta{flex-wrap:nowrap;overflow-x:auto;flex:1 1 100%;min-width:0;padding:4px}
+ .mando-cuenta .herramientas-cuenta button{flex:none;white-space:nowrap;padding:7px;font-size:.76rem}
+ .contador-cruce .motivo-cruce{padding:5px;flex:1 1 140px;min-width:120px}
+}
 .contador-cruce,.edita-partida,.botones-cruce{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .contador-cruce{position:fixed;bottom:12px;left:calc(var(--menu) + 16px);right:16px;max-width:1260px;margin:auto;z-index:14;padding:12px;background:white;border:1px solid #c2d6eb;border-radius:14px;box-shadow:0 6px 28px #13386130;justify-content:space-between;font-size:.86rem}
 .contador-cruce summary{cursor:pointer;font-weight:700;color:#125496}
@@ -175,3 +196,15 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
  .contador-cruce button,.mando-cuenta button,.mando-cuenta .atajos-pasos button{font-size:.74rem;padding:5px}
  .mando-cuenta .barraControl{max-height:18vh;overflow:auto}
 }
+
+.dialogo-saldo{width:min(94vw,540px);border:0;border-radius:14px;color:#173956;padding:22px;box-shadow:0 12px 50px #112d5040}
+.dialogo-saldo::backdrop{background:#10274085}
+.dialogo-saldo h2{margin-top:0;font-size:1.22rem}
+.dialogo-saldo button:first-child{background:#edf4fa;color:#144472}
+
+.filtro-partidas{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0;font-size:.82rem;color:#254566}
+.filtro-partidas [role=button]{display:inline-block;background:white;color:#194e80;border:1px solid #bed1e4;border-radius:18px;padding:6px 11px;cursor:pointer;font-weight:600}
+.filtro-partidas [role=button]:hover{background:#e7f2fc}
+.filtro-partidas [aria-pressed=true],.filtro-partidas [aria-pressed=true]:hover{background:#14538b;border-color:#14538b;color:white}
+.filtro-partidas [role=button]:focus-visible{outline:3px solid #4c9ddf;outline-offset:2px}
+.filtro-partidas small{margin-left:auto;font-size:.8rem}

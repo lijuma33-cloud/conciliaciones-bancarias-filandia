@@ -5,16 +5,17 @@ import type {ResultadoConciliacion as R} from "../types/domain"
 export type Borrador={base:number,r:R,fecha:string,revision:string}
 export type Gestion={fecha:string,responsable:string,nota:string,plazo:string,soporte:string,solucion:string,autor:string,uid:string,k:string}
 const carpeta=(uid:string)=>collection(db,"usuarios",uid,"borradores")
-const ref=(uid:string,id:string,p:string)=>doc(carpeta(uid),id+"_"+p)
+export const idBorrador=(id:string,p:string,ciclo?:string)=>id+"_"+p+(ciclo&&ciclo!=="inicial"?"_"+ciclo:"")
+const ref=(uid:string,id:string,p:string,ciclo?:string)=>doc(carpeta(uid),idBorrador(id,p,ciclo))
 
-export async function recuperar(uid:string,id:string,p:string){
- return (await getDoc(ref(uid,id,p))).data() as Borrador|undefined
+export async function recuperar(uid:string,id:string,p:string,ciclo?:string){
+ return (await getDoc(ref(uid,id,p,ciclo))).data() as Borrador|undefined
 }
 export function listarBorradores(uid:string,mostrar:(b:Borrador[])=>void,error:(e:Error)=>void){
  return onSnapshot(query(carpeta(uid),orderBy("fecha","desc")),s=>mostrar(s.docs.map(d=>d.data() as Borrador)),error)
 }
 export function guardarBorrador(uid:string,r:R,base:number,anterior:string|null){
- const d=ref(uid,r.cuentaId,r.periodo)
+ const d=ref(uid,r.cuentaId,r.periodo,r.ciclo)
  const revision=crypto.randomUUID()
  return runTransaction(db,async tx=>{
    const existente=(await tx.get(d)).data()
@@ -23,15 +24,17 @@ export function guardarBorrador(uid:string,r:R,base:number,anterior:string|null)
    return revision
  })
 }
-export function quitarBorrador(uid:string,id:string,p:string,revision:string){
- const d=ref(uid,id,p)
+export function quitarBorrador(uid:string,id:string,p:string,revision:string,ciclo?:string){
+ const d=ref(uid,id,p,ciclo)
  return runTransaction(db,async tx=>{
    if((await tx.get(d)).data()?.revision===revision)tx.delete(d)
  })
 }
-export function observarPeriodo(id:string,p:string,avisar:(v:number)=>void){
+export function observarPeriodo(id:string,p:string,avisar:(v:number,ciclo:string)=>void){
  return onSnapshot(doc(db,"cuentas",id,"conciliaciones",p),s=>{
-   if(!s.metadata.hasPendingWrites)avisar(s.data()?.version??0)
+   if(s.metadata.hasPendingWrites)return
+   const cab=s.data()
+   avisar(cab?.archivada?0:cab?.version??0,cab?.ciclo??"inicial")
  },()=>{})
 }
 export function gestiones(mostrar:(mapa:Map<string,Gestion[]>)=>void,error:(e:Error)=>void){

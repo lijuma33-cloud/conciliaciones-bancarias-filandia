@@ -28,13 +28,14 @@ export function calcularResto(movsExtracto:Movimiento[],movsLibro:Movimiento[],p
     +ps.reduce((s,p)=>s+centavos(p.valorAbsoluto)*(p.tipo==="PBNL"||p.tipo==="PLNB"?-1:1),0)
   const b=sumar(movsExtracto,partidasBanco),l=sumar(movsLibro,partidasLibro)
   const signosOpuestos=b!==0&&l!==0&&Math.sign(b)!==Math.sign(l)
-  const valor=Math.abs(Math.abs(b)-Math.abs(l))/100
+  const valor=Math.abs(b-l)/100
   let restante:{tipo:PartidaAnterior["tipo"],valor:number}|null=null
-  if(!signosOpuestos&&valor>0){
+  if(valor>0){
     const soloRend=!movsExtracto.length&&partidasBanco.every(p=>p.tipo==="REND")
-    const tipo=Math.abs(b)>Math.abs(l)?(b<0?"PBNL":soloRend?"REND":"CBNL"):(l<0?"PLNB":"CLNB")
+    const tipo=signosOpuestos?(b>0?"CBNL":"PBNL"):Math.abs(b)>Math.abs(l)?(b<0?"PBNL":soloRend?"REND":"CBNL"):(l<0?"PLNB":"CLNB")
     restante={tipo,valor}
   }
-  return {movsExtracto,movsLibro,partidas,restante,signosOpuestos,banco:b/100,libro:l/100,
+  const alternativa=signosOpuestos?{tipo:l>0?"CLNB" as const:"PLNB" as const,valor}:null
+  return {movsExtracto,movsLibro,partidas,restante,alternativa,signosOpuestos,banco:b/100,libro:l/100,
     cantidad:movsExtracto.length+movsLibro.length+partidas.length,diferencia:(b-l)/100}
 }

@@ -203,3 +203,38 @@ test("Impresión identifica el corte sin atribuirlo al movimiento",()=>{
  assert.equal(detalleImpresion(p,ejecutar({periodo:"2024-02"})).linea,"Corte 29/02/2024 (sin fecha original) — Anterior")
  assert.equal(detalleImpresion({...p,fecha:"31/12"},ejecutar()).linea,"31/12/2025 — Anterior")
 })
+
+import {calcularTotales} from "./src/engine/totales"
+test("Los saldos parciales conservan la diferencia firmada en ambos orígenes",()=>{
+ for(const [b,l,tipo,valor] of [[362000,361945,"CBNL",55],[-90,-100,"PLNB",10],[100,-100,"CBNL",200],[-3.12,10.04,"PBNL",13.16],[1,1.01,"CLNB",0.01]]){
+   const c=calcularResto([banco("E1",b)],[mov("L1",l)],[])
+   assert.deepEqual(c.restante,{tipo,valor})
+   assert.equal(!!c.alternativa,b*l<0)
+   for(const saldo of [c.restante,c.alternativa].filter(Boolean)){
+     assert.equal(calcularTotales({saldoLibro:l,saldoExtracto:b,partidasConciliatorias:[partida("p",saldo.valor,saldo.tipo)]}).saldoPendiente,0)
+   }
+ }
+})
+
+import {filtrarPorTipo} from "./src/utils/filtroPartidas"
+import {confirmarSugerencia} from "./src/engine/reconciliar"
+test("Filtrar por tipo conserva el orden, los registros completos y los cruces mixtos",()=>{
+ const filas=[["CLNB","PLNB","PLNB"],["REND"],[],["PLNB"]]
+ const filtro=tipo=>filtrarPorTipo(filas,tipo,x=>x)
+ assert.deepEqual(filtro("PLNB").visibles,[filas[0],filas[3]])
+ assert.equal(filtro("PLNB").cantidades.get("PLNB"),2)
+ assert.deepEqual(filtro("Sin tipo").visibles,[filas[2]])
+ assert.equal(filtro("PBNL").visibles.length,0)
+ assert.equal(filtro("").visibles.length,4)
+})
+test("Confirmar sugerencias filtradas mantiene la partida oculta",()=>{
+ const ps=[partida("a",100,"PLNB"),partida("b",200,"CLNB")]
+ const ms=[banco("E1",-100),banco("E2",200)]
+ const sugerencias=ps.map((p,i)=>({id:p.id,partidaIds:[p.id],movimientos:[ms[i]],origen:"extracto"}))
+ let r={...ejecutar(),pendientesExtracto:ms,partidasConciliatorias:ps,sugerencias}
+ const filtro=filtrarPorTipo(sugerencias,"PLNB",s=>ps.filter(p=>s.partidaIds.includes(p.id)).map(p=>p.tipo))
+ for(const s of filtro.visibles)r=confirmarSugerencia(r,s.id,"prueba")
+ assert.deepEqual(r.sugerencias.map(s=>s.id),["b"])
+ assert.deepEqual(r.partidasConciliatorias,[ps[1]])
+ assert.deepEqual(r.pendientesExtracto,[ms[1]])
+})

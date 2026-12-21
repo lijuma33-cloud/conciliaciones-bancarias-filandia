@@ -1,3 +1,4 @@
+import {idBorrador} from "./seguimiento"
 import { completarRendimiento } from "../engine/totales";
 // ══════════════════════════════════════════════════════════════════
 // Capa de acceso a Firestore. Toda escritura de conciliación crea una
@@ -60,15 +61,17 @@ export async function obtenerUltimaConciliacion(
   if(cabecera?.archivada)return null
   if(cabecera?.ultimaId){
     const actual=await getDoc(doc(db,"cuentas",cuentaId,"conciliaciones",periodo,"versiones",cabecera.ultimaId))
-    if(actual.exists()&&actual.data().version===cabecera.version)return completarRendimiento(actual.data() as ResultadoConciliacion)
+    if(actual.exists()&&actual.data().version===cabecera.version&&(actual.data().ciclo??'inicial')===(cabecera.ciclo??'inicial'))return completarRendimiento(actual.data() as ResultadoConciliacion)
   }
   const ref = collection(db, "cuentas", cuentaId, "conciliaciones", periodo, "versiones");
   const snap = await getDocs(ref);
   if (snap.empty) return null;
   const ms = (d: { guardadoEn?: { toMillis?: () => number } }) => d.guardadoEn?.toMillis?.() ?? 0;
   const docs = snap.docs.map((d) => d.data() as ResultadoConciliacion & { guardadoEn?: { toMillis?: () => number } });
-  docs.sort((a, b) => (b.version ?? 0) - (a.version ?? 0) || ms(b) - ms(a));
-  return completarRendimiento(docs[0]);
+  const activas=docs.filter(v=>(v.ciclo??"inicial")===(cabecera?.ciclo??"inicial"))
+  if(!activas.length)throw Error("El historial del período no coincide con su versión activa.")
+  activas.sort((a, b) => (b.version ?? 0) - (a.version ?? 0) || ms(b) - ms(a));
+  return completarRendimiento(activas[0]);
 }
 
 /** Guarda una NUEVA versión — nunca sobrescribe una existente. */
@@ -82,11 +85,14 @@ export async function guardarNuevaVersionConciliacion(
     const cuenta=(await tx.get(doc(db,"cuentas",resultado.cuentaId))).data()
     if(!cuenta||cuenta.archivada)throw Error("La cuenta está archivada o no está disponible.")
     const antes=(await tx.get(ref)).data()
-    if(antes?.archivada)throw Error("Un administrador debe restaurar el período desde la papelera antes de guardar.")
-    if((antes?.version??base)!==base)throw Error("Período modificado o archivado. Recargue.")
+    const reinicio=antes?.archivada===true
+    if((reinicio?0:antes?.version??base)!==base||base>0&&(resultado.ciclo??"inicial")!==(antes?.ciclo??"inicial"))
+      throw Error("El período cambió. Revise la última versión antes de guardar.")
+    const ciclo=base===0?(resultado.ciclo??crypto.randomUUID()):(antes?.ciclo??"inicial")
+    if(reinicio&&ciclo===(antes.ciclo??"inicial"))throw Error("La nueva carga necesita un historial independiente.")
     // La promoción a versión y el retiro del borrador son una sola operación.
     if(borrador){
-      const d=doc(db,"usuarios",borrador.uid,"borradores",resultado.cuentaId+"_"+resultado.periodo)
+      const d=doc(db,"usuarios",borrador.uid,"borradores",idBorrador(resultado.cuentaId,resultado.periodo,base?resultado.ciclo:undefined))
       const pendiente=(await tx.get(d)).data()
       if(pendiente?.revision!==borrador.revision||pendiente.base!==base)
         throw Error("El borrador cambió en otra sesión. Recargue y revise antes de guardar.")
@@ -96,8 +102,9 @@ export async function guardarNuevaVersionConciliacion(
     const {estado,saldoPendiente,saldoLibro,saldoExtracto,verificado=false,etapa="Elaboración",nota=""}=resultado
     if(antes?.etapa==="Cerrada" && (etapa!=="Devuelta"||!nota.trim())) throw Error("Se requiere reapertura justificada")
     const v=doc(collection(ref,"versiones"))
-    tx.set(v,{...resultado,version,guardadoEn:serverTimestamp()})
-    tx.set(ref,{estado,version,saldoPendiente,saldoLibro,saldoExtracto,verificado,etapa,nota,actualizadoEn:serverTimestamp(),ultimaId:v.id},{merge:true})
+    if(reinicio)tx.set(doc(ref,"archivos",antes.ciclo??"inicial"),antes)
+    tx.set(v,{...resultado,ciclo,version,guardadoEn:serverTimestamp()})
+    tx.set(ref,{ciclo,archivada:false,conArchivos:reinicio||antes?.conArchivos===true,estado,version,saldoPendiente,saldoLibro,saldoExtracto,verificado,etapa,nota,actualizadoEn:serverTimestamp(),ultimaId:v.id},{merge:!reinicio})
     return version
   });
 }
@@ -143,20 +150,50 @@ export async function registrarTrazabilidad(evento: {
 }
 
 
-export const borrarConciliacion=(id:string,p:string)=>updateDoc(doc(db,"cuentas",id,"conciliaciones",p),{archivada:true})
+export async function borrarConciliacion(id:string,p:string,base?:ResultadoConciliacion,uid?:string,revision?:string|null){
+ const ref=doc(db,"cuentas",id,"conciliaciones",p)
+ await runTransaction(db,async tx=>{
+   const actual=(await tx.get(ref)).data()
+   if(!actual||actual.archivada||base&&(base.version!==actual.version||(base.ciclo??"inicial")!==(actual.ciclo??"inicial")))
+     throw Error("La conciliación cambió. Revise la versión actual antes de eliminarla.")
+   if(uid&&revision){
+     const d=doc(db,"usuarios",uid,"borradores",idBorrador(id,p,base?.ciclo))
+     if((await tx.get(d)).data()?.revision!==revision)throw Error("El borrador cambió. Revise antes de eliminar.")
+     tx.delete(d)
+   }
+   tx.set(ref,{archivada:true},{merge:true})
+ })
+}
 export const borrarCuenta=(id:string)=>updateDoc(doc(db,"cuentas",id),{archivada:true})
 export async function papelera(){
  const filas:{nombre:string,restaurar:()=>Promise<void>}[]=[]
  for(const c of (await getDocs(collection(db,"cuentas"))).docs){
  if(c.data().archivada)filas.push({nombre:c.data().enlace,restaurar:()=>updateDoc(c.ref,{archivada:false})})
- else for(const p of (await getDocs(collection(c.ref,"conciliaciones"))).docs)if(p.data().archivada)filas.push({nombre:c.data().enlace+" "+p.id,restaurar:()=>updateDoc(p.ref,{archivada:false})})
+ else for(const p of (await getDocs(collection(c.ref,"conciliaciones"))).docs){
+   const cab=p.data()
+   const agregar=(datos:typeof cab,anterior:boolean)=>{
+     const nombre=c.data().enlace+" · "+p.id+" · v"+datos.version+" · "+(datos.ciclo??"inicial").slice(0,8)
+     filas.push({nombre,restaurar:()=>runTransaction(db,async tx=>{
+       const actual=(await tx.get(p.ref)).data()
+       if(!actual?.archivada)throw Error("Ya hay una conciliación activa. Envíela primero a la papelera para recuperar la anterior.")
+       if(actual.ciclo!==cab.ciclo||actual.version!==cab.version)throw Error("El período cambió. Actualice la papelera.")
+       if(anterior)tx.set(doc(p.ref,"archivos",actual.ciclo??"inicial"),actual)
+       tx.set(p.ref,{...datos,archivada:false,...(anterior?{conArchivos:true}:{})})
+     })})
+   }
+   if(cab.archivada)agregar(cab,false)
+   if(cab.conArchivos)for(const a of (await getDocs(collection(p.ref,"archivos"))).docs)
+     if(a.id!==(cab.ciclo??"inicial"))agregar(a.data(),true)
+ }
  }
  return filas
 }
 export async function versiones(id:string,p:string){
- return (await getDocs(collection(db,"cuentas",id,"conciliaciones",p,"versiones"))).docs.map(d=>d.data() as ResultadoConciliacion).sort((a,b)=>b.version-a.version)
+ const cab=(await getDoc(doc(db,"cuentas",id,"conciliaciones",p))).data()
+ if(cab?.archivada)return []
+ return (await getDocs(collection(db,"cuentas",id,"conciliaciones",p,"versiones"))).docs.map(d=>d.data() as ResultadoConciliacion).filter(v=>(v.ciclo??"inicial")===(cab?.ciclo??"inicial")).sort((a,b)=>b.version-a.version)
 }
 
-export async function periodoArchivado(id:string,p:string){
-  return (await getDoc(doc(db,"cuentas",id,"conciliaciones",p))).data()?.archivada===true
+export async function guardarCargaMasiva(r:ResultadoConciliacion){
+  return guardarNuevaVersionConciliacion({...r,ciclo:crypto.randomUUID(),etapa:"Elaboración",verificado:false},0)
 }

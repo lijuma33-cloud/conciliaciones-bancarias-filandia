@@ -79,6 +79,7 @@ export interface ReglasMatching {
 export type EstadoConciliacion = "CONCILIADA" | "CON_DIFERENCIAS" | "PENDIENTE_REVISION";
 
 export interface ResultadoConciliacion {
+  ciclo?: string;
   toleranciaCierre?:number
   diferenciaApertura?:number
   interesesMes?:number

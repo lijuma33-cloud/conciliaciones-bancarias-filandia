@@ -99,7 +99,8 @@ service cloud.firestore {
           let v = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/versiones/$(id);
           let datos = getAfter(v).data;
           return !get(/databases/$(database)/documents/cuentas/$(cuentaId)).data.get("archivada",false) &&
-            !exists(v) && datos.saldoPendiente == request.resource.data.saldoPendiente &&
+            !exists(v) && datos.get("ciclo","inicial")==request.resource.data.get("ciclo","inicial") &&
+            datos.saldoPendiente == request.resource.data.saldoPendiente &&
             datos.saldoLibro == request.resource.data.saldoLibro &&
             datos.saldoExtracto == request.resource.data.saldoExtracto &&
             datos.get("verificado",false) == request.resource.data.get("verificado",false) &&
@@ -109,11 +110,38 @@ service cloud.firestore {
         allow create: if estaActivo() && editable() && nuevaVersion() &&
           request.resource.data.version == 1 && !request.resource.data.get("archivada",false) &&
           (esAdmin() || !request.resource.data.get("verificado",false));
+        function conservaArchivo(){
+          let ciclo = resource.data.get("ciclo","inicial");
+          let copia = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/archivos/$(ciclo);
+          return resource.data.get("archivada",false) && request.resource.data.archivada == false &&
+            request.resource.data.conArchivos == true && request.resource.data.get("ciclo","inicial") != ciclo &&
+            getAfter(copia).data == resource.data;
+        }
+        function recuperarArchivo(){
+          let ciclo = request.resource.data.get("ciclo","inicial");
+          let copia = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/archivos/$(ciclo);
+          return exists(copia) && request.resource.data.diff(get(copia).data).affectedKeys().hasOnly(["archivada","conArchivos"]);
+        }
         allow update: if (esAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["archivada"]) &&
           resource.data.get("etapa","Elaboración") in ["Elaboración","Devuelta"]) ||
-          (estaActivo() && soloAdminCambiaVerificado() && pasoValido() && nuevaVersion() &&
-          resource.data.get("archivada",false) == false && request.resource.data.get("archivada",false)==false &&
-          request.resource.data.version == resource.data.get("version",0)+1);
+          (estaActivo() && resource.data.get("archivada",false) == false && soloAdminCambiaVerificado() && pasoValido() && nuevaVersion() && request.resource.data.get("archivada",false)==false &&
+          request.resource.data.get("ciclo","inicial")==resource.data.get("ciclo","inicial") &&
+          request.resource.data.get("conArchivos",false)==resource.data.get("conArchivos",false) &&
+          request.resource.data.version == resource.data.get("version",0)+1) ||
+          (estaActivo() && conservaArchivo() && (
+            (esAdmin() && recuperarArchivo()) ||
+            (request.resource.data.version==1 && etapaNueva()=="Elaboración" &&
+             !request.resource.data.get("verificado",false) && nuevaVersion())
+          ));
+        match /archivos/{ciclo} {
+          allow read: if esAdmin();
+          allow create, update: if estaActivo() && copiaExacta();
+          function copiaExacta(){
+            let cab = get(/databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)).data;
+            return cab.archivada==true && cab.get("ciclo","inicial")==ciclo && request.resource.data==cab;
+          }
+          allow delete: if false;
+        }
 
         // El retiro de una conciliación es un archivo reversible reservado al administrador.
         allow delete: if false;
@@ -135,7 +163,8 @@ service cloud.firestore {
     match /usuarios/{uid}/borradores/{id} {
       allow read, delete: if estaActivo() && request.auth.uid == uid;
       allow create, update: if estaActivo() && request.auth.uid == uid &&
-        request.resource.data.r.cuentaId + "_" + request.resource.data.r.periodo == id &&
+        (request.resource.data.r.cuentaId + "_" + request.resource.data.r.periodo == id ||
+         request.resource.data.r.cuentaId + "_" + request.resource.data.r.periodo + "_" + request.resource.data.r.get("ciclo","") == id) &&
         request.resource.data.base is int && request.resource.data.revision is string;
     }
     match /gestiones/{id} {
