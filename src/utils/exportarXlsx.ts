@@ -13,7 +13,8 @@ import { calcularTotales } from "../engine/totales";
 import * as XLSX from "xlsx";
 import { ENTIDAD } from "../config/entidad";
 import type { Cuenta, PartidaAnterior, ResultadoConciliacion } from "../types/domain";
-import { fmtFechaCorta, type Firmante } from "../components/FormatoImpresion";
+import {detalleImpresion} from "./detalleImpresion"
+import { type Firmante } from "../components/FormatoImpresion";
 import { fmtCOP } from "./normalizacion";
 
 const ETIQUETA_TIPO: Record<PartidaAnterior["tipo"], string> = {
@@ -52,7 +53,7 @@ export function exportarConciliacionXlsx(
   for (const tipo of ORDEN_TIPO) {
     filas.push([ETIQUETA_TIPO[tipo], fmtCOP(totalTipo(tipo)), "—"]);
     for (const p of porTipo(tipo)) {
-      filas.push([`   ${p.fecha ? `${fmtFechaCorta(p.fecha, resultado.periodo)} — ` : ""}${p.descripcion}`, fmtCOP(p.valorAbsoluto), ""]);
+      filas.push([detalleImpresion(p,resultado).linea, fmtCOP(p.valorAbsoluto), ""]);
     }
   }
 

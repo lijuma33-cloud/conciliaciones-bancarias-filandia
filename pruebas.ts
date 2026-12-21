@@ -173,3 +173,33 @@ test("Un período sin movimientos no elimina las partidas anteriores",()=>{
  assert.equal(r.partidasConciliatorias.length,1)
  assert.equal(r.estado,"CONCILIADA")
 })
+import {cambiarClasificacion,revertirClasificacion} from "./src/engine/reconciliar"
+test("Contador incluye partidas y resta al centavo",()=>{
+ const c=calcularResto([banco("E1",362000)],[mov("L1",361945)],[partida("p",55,"CLNB")])
+ assert.equal(c.cantidad,3)
+ assert.equal(c.diferencia,0)
+ assert.equal(calcularResto([banco("E1",2)],[mov("L1",2.01)],[]).diferencia,-0.01)
+})
+test("Editar y quitar clasificación conserva el movimiento original",()=>{
+ const m=banco("E1",500)
+ const r=clasificarPorNaturaleza(ejecutar({movimientosExtracto:[m]}))
+ const id=r.partidasConciliatorias[0].id
+ const editado=cambiarClasificacion(r,id,"CLNB","Corrección")
+ assert.equal(editado.partidasConciliatorias[0].tipo,"CLNB")
+ const fin=revertirClasificacion(JSON.parse(JSON.stringify(editado)),id)
+ assert.deepEqual(fin.pendientesExtracto,[m])
+ assert.equal(fin.partidasConciliatorias.length,0)
+})
+
+import {detalleImpresion} from "./src/utils/detalleImpresion"
+test("Impresión recupera la fecha sin duplicar la descripción del Excel",()=>{
+ const p={...partida("x",500),descripcion:"17/11/2026 — Pago"}
+ assert.equal(detalleImpresion(p,ejecutar()).linea,"17/11/2026 — Pago")
+ const conOriginal={...p,descripcion:" ",clasificacion:{original:mov("L1"),motivo:""}}
+ assert.equal(detalleImpresion(conOriginal,ejecutar()).linea,"01/03/2026 — Pago 23456")
+})
+test("Impresión identifica el corte sin atribuirlo al movimiento",()=>{
+ const p={...partida("x",500),fecha:"31/02/2024"}
+ assert.equal(detalleImpresion(p,ejecutar({periodo:"2024-02"})).linea,"Corte 29/02/2024 (sin fecha original) — Anterior")
+ assert.equal(detalleImpresion({...p,fecha:"31/12"},ejecutar()).linea,"31/12/2025 — Anterior")
+})

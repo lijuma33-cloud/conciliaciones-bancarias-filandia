@@ -1,3 +1,4 @@
+import {detalleImpresion} from "../utils/detalleImpresion"
 import { calcularTotales } from "../engine/totales";
 import { ENTIDAD } from "../config/entidad";
 import { fmtCOP } from "../utils/normalizacion";
@@ -110,7 +111,7 @@ export function FormatoImpresion({
               </tr>
               {porTipo(tipo).map((p) => (
                 <tr key={p.id} className="fila-detalle">
-                  <td>{p.fecha ? `${fmtFechaCorta(p.fecha, resultado.periodo)} — ` : ""}{p.descripcion}</td>
+                  <td>{detalleImpresion(p,resultado).linea}</td>
                   <td>{fmtCOP(p.valorAbsoluto)}</td>
                   <td></td>
                 </tr>

@@ -63,3 +63,13 @@ test("No se admite una versión nueva si archivaron la cuenta en otra sesión",a
  await (await d.papelera())[0].restaurar()
  assert.equal((await d.versiones(id,p)).length,5)
 })
+test("El borrador masivo pasa a versión 1 solo si sigue vigente",async()=>{
+ const periodo="2030-04",uid="masiva",nuevo={...r,periodo,etapa:"Elaboración"}
+ const anterior=await d.guardarBorrador(uid,nuevo,0,null)
+ const revision=await d.guardarBorrador(uid,nuevo,0,anterior)
+ await assert.rejects(d.guardarNuevaVersionConciliacion(nuevo,0,{uid,revision:anterior}),/borrador/)
+ assert.equal((await d.recuperar(uid,id,periodo)).revision,revision)
+ assert.equal(await d.guardarNuevaVersionConciliacion(nuevo,0,{uid,revision}),1)
+ assert.equal(await d.recuperar(uid,id,periodo),undefined)
+ assert.equal((await d.obtenerUltimaConciliacion(id,periodo)).version,1)
+})

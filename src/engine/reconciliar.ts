@@ -375,3 +375,32 @@ export function clasificarPorNaturaleza(r:ResultadoConciliacion){
   return recalcularSaldoPendiente({...r,pendientesExtracto:[],pendientesLibro:[],
     partidasConciliatorias:[...r.partidasConciliatorias,...pendientes.map(m=>partidaNatural(m,r.periodo))]})
 }
+
+// Los datos de origen no se vuelven a deducir de la clasificación elegida.
+export function originalClasificado(p:PartidaAnterior):Movimiento|undefined {
+  if(!p.matched)return
+  if(p.clasificacion)return p.clasificacion.original
+  // Compatibilidad con las clasificaciones anteriores a la captura de originales.
+  const id=p.id.match(/^manual-(E\d+|ext-\d+|L\d+)$/)?.[1]
+  if(!id||p.tipo==="REND")return
+  return {id,fecha:p.fecha??"",descripcion:p.descripcion,matched:false,
+    origen:id.startsWith("L")?"libro":"extracto",
+    valor:(p.tipo==="PLNB"||p.tipo==="PBNL"?-1:1)*p.valorAbsoluto}
+}
+
+export function revertirClasificacion(r:ResultadoConciliacion,id:string):ResultadoConciliacion {
+  const p=r.partidasConciliatorias.find(x=>x.id===id)
+  const m=p&&originalClasificado(p)
+  if(!m||r.pendientesExtracto.some(x=>x.id===m.id)||r.pendientesLibro.some(x=>x.id===m.id))return r
+  const destino=m.origen==="libro"?"pendientesLibro":"pendientesExtracto"
+  return recalcularSaldoPendiente({...r,[destino]:[...r[destino],{...m,matched:false}],
+    partidasConciliatorias:r.partidasConciliatorias.filter(x=>x.id!==id)})
+}
+
+export function cambiarClasificacion(r:ResultadoConciliacion,id:string,tipo:PartidaAnterior["tipo"],motivo:string){
+  const partida=r.partidasConciliatorias.find(x=>x.id===id)
+  const original=partida&&originalClasificado(partida)
+  if(!original||tipo==="REND")return r
+  return recalcularSaldoPendiente({...r,partidasConciliatorias:r.partidasConciliatorias.map(p=>p.id!==id?p:
+    {...p,tipo,clasificacion:{original,motivo},descripcion:motivo?original.descripcion+" — "+motivo:original.descripcion})})
+}

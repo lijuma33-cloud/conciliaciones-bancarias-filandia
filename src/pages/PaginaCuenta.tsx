@@ -1,10 +1,14 @@
+import {detalleImpresion} from "../utils/detalleImpresion"
+import {EditorPartida} from "../components/EditorPartida"
+import {ContadorCruce} from "../components/ContadorCruce"
+import {revertirClasificacion,cambiarClasificacion} from "../engine/reconciliar"
 import {Paso} from "../components/Paso"
 import {ControlCierre} from "../components/ControlCierre"
 import {calcularResto,proyeccion,tipoNatural} from "../engine/cierre"
 import {clasificarPorNaturaleza} from "../engine/reconciliar"
 import {requiereCarga,ultimoMesVencido} from "../engine/inicio"
 import {useRef} from "react"
-import {guardarBorrador, quitarBorrador, recuperar, observarPeriodo} from "../firebase/seguimiento"
+import {guardarBorrador, recuperar, observarPeriodo} from "../firebase/seguimiento"
 import {validar,huella,fechaOrigen} from "../engine/control"
 import {versiones} from "../firebase/datos"
 import { useEffect, useState } from "react";
@@ -77,7 +81,10 @@ export function PaginaCuenta() {
   const [interesesManual, setInteresesManual] = useState("");
   const [advertenciasParseo, setAdvertenciasParseo] = useState<string[]>([]);
   const [partidasAnteriores, setPartidasAnteriores] = useState<PartidaAnterior[]>([]);
-  const [resultado, guardarResultado] = useState<ResultadoConciliacion | null>(null);
+  const [actual, guardarResultado] = useState<ResultadoConciliacion | null>(null);
+  const [edicion,editar]=useState<ResultadoConciliacion|null>(null)
+  const resultado=edicion??actual
+  const recuperado=useRef<ResultadoConciliacion|null>(null)
   const [guardando, setGuardando] = useState(false);
   const [borrando, setBorrando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,13 +134,13 @@ export function PaginaCuenta() {
   const [conflicto,alertaVersion]=useState(false)
   const [listo,habilitar]=useState(false)
   function setResultado(valor:ResultadoConciliacion|null){
-    if(valor&&bloqueado&&valor!==base)return
+    if(valor&&(edicion||bloqueado&&valor!==base))return
     guardarResultado(valor)
   }
   const bloqueado=["Revisión","Aprobada","Cerrada"].includes(base?.etapa||"")
   const visible=(m:Movimiento)=>[m.fecha,m.descripcion,m.detalle,m.valor].join(" ").toLowerCase().includes(filtro.toLowerCase())
   useEffect(()=>{
-    if(resultado && resultado!==base && resultado.cuentaId===cuentaId && resultado.periodo===periodo&&!bloqueado){
+    if(!edicion && resultado!==recuperado.current && resultado && resultado!==base && resultado.cuentaId===cuentaId && resultado.periodo===periodo&&!bloqueado){
       const trabajo=cola.current
       if(!perfil||!listo||trabajo.clave!==clave)return
       avisar("Guardando borrador…")
@@ -168,7 +175,7 @@ export function PaginaCuenta() {
     const trabajo={revision:null as string|null,pendiente:Promise.resolve(),clave}
     cola.current=trabajo
     fechaPartida("");setMostrarVistaPrevia(false);setClaseTipo({});setClaseMotivo({});setJustificacion("");setAdvertenciasParseo([]);setAdvertenciasImportacion([])
-    guardarBase(null);setResultado(null);setBorrador(null);historial([]);avisar("");filtrar("");setError(null)
+    editar(null);recuperado.current=null;guardarBase(null);setResultado(null);setBorrador(null);historial([]);avisar("");filtrar("");setError(null)
     setSelLibro(new Set());setSelExtracto(new Set());setSelPartidas(new Set());setPartidasAnteriores([])
     setExtracto(null);setLibro(null);hash({libro:"",extracto:""});setSaldoExtractoManual("");setInteresesManual("")
     const periodoBuscado = `${anio}-${String(mes).padStart(2, "0")}`;
@@ -178,7 +185,12 @@ export function PaginaCuenta() {
       if(perfil)recuperar(perfil.uid,cuentaId,periodoBuscado).then(d=>{
         if(!activo)return
         trabajo.revision=d?.revision??null
-        if(d && d.base===(r?.version??0)&&!['Cerrada','Revisión','Aprobada'].includes(r?.etapa||''))setBorrador(d.r)
+        if(d && d.base===(r?.version??0)&&!['Cerrada','Revisión','Aprobada'].includes(r?.etapa||'')){
+          if(!r){
+            recuperado.current=d.r;guardarResultado(d.r)
+            avisar("Borrador abierto. Pulse Guardar conciliación para crear la primera versión.")
+          }else setBorrador(d.r)
+        }
         else if(d)avisar("Hay un borrador anterior en Gestión. Descárguelo antes de comenzar otro.")
         habilitar(!d||d.base===(r?.version??0));cargar(false)
       }).catch(e=>{if(activo){cargar(false);avisar("Borradores no disponibles. "+String(e))}})
@@ -409,10 +421,12 @@ export function PaginaCuenta() {
 
   function confirmarCruceManual() {
     if (!resultado || !perfil) return;
+    if(bloqueado||guardando||conflicto)return
     const total = selExtracto.size + selLibro.size + selPartidas.size;
     if (total < 2) return;
     const calc = calcularCruceSeleccion();
-    if (!calc) return;
+    if (!calc||calc.cantidad!==total||calc.cantidad<2)return
+    if(calc.restante&&!confirm("El cruce no da cero. ¿Registrar "+fmtCOP(calc.restante.valor)+" como saldo restante "+calc.restante.tipo+"?"))return
     if (calc.signosOpuestos) {
       setError("No se puede cruzar: un lado suma positivo y el otro negativo. Selecciona movimientos del mismo signo.");
       return;
@@ -442,7 +456,8 @@ export function PaginaCuenta() {
       : [];
     if (restante) elementos.push({ texto: `Saldo restante → partida ${restante.tipo}`, valor: restante.valor });
 
-    setResultado(
+    editar(null)
+    guardarResultado(
       recalcularSaldoPendiente({
         ...resultado,
         pendientesExtracto: resultado.pendientesExtracto.filter((m) => !selExtracto.has(m.id)),
@@ -478,7 +493,7 @@ export function PaginaCuenta() {
 
   /** Clasifica manualmente una diferencia pendiente como partida conciliatoria, con motivo. */
   function clasificarComoPartida(mov: Movimiento, origen: "extracto" | "libro") {
-    if (!resultado) return;
+    if (!resultado||edicion) return;
     const tipoElegido = claseTipo[mov.id]??tipoNatural(mov);
     if (!tipoElegido) return;
     if(tipoElegido!==tipoNatural(mov)&&!confirm("Por el origen y signo del movimiento corresponde "+tipoNatural(mov)+". ¿Desea usar "+tipoElegido+"? Esto cambia el saldo."))return;
@@ -486,6 +501,7 @@ export function PaginaCuenta() {
 
     const nuevaPartida: PartidaAnterior = {
       id: `manual-${mov.id}`,
+      clasificacion:{original:{...mov},motivo},
       descripcion: motivo ? `${mov.descripcion} — ${motivo}` : mov.descripcion,
       tipo: tipoElegido,
       valorAbsoluto: Math.abs(mov.valor),
@@ -501,6 +517,8 @@ export function PaginaCuenta() {
         partidasConciliatorias: [...resultado.partidasConciliatorias, nuevaPartida],
       })
     );
+    const desmarcar=origen==="extracto"?setSelExtracto:setSelLibro
+    desmarcar(prev=>{const ids=new Set(prev);ids.delete(mov.id);return ids})
     setClaseTipo((p) => { const n = { ...p }; delete n[mov.id]; return n; });
     setClaseMotivo((p) => { const n = { ...p }; delete n[mov.id]; return n; });
   }
@@ -515,7 +533,7 @@ export function PaginaCuenta() {
    * pendiente para el mes siguiente.
    */
   function agregarPartidaAnteriorManual() {
-    if (!nuevaPartidaTipo) return;
+    if (!nuevaPartidaTipo||!fechaManual||!nuevaPartidaDescripcion.trim()) return;
     const valor = Math.abs(parseMonto(nuevaPartidaValor));
     if (!valor) return;
 
@@ -579,6 +597,25 @@ export function PaginaCuenta() {
     if (!resultado) return;
     setResultado(rechazarSugerencia(resultado, id));
   }
+  function limpiarSeleccion(){
+    editar(null);setSelExtracto(new Set());setSelLibro(new Set());setSelPartidas(new Set());setJustificacion("");setError(null)
+  }
+  function editarCruceManual(id:string){
+    if(!resultado||edicion||bloqueado)return
+    const cm=resultado.crucesManuales.find(c=>c.id===id)
+    const snap=cm?.snapshot
+    if(!snap)return
+    if((selExtracto.size+selLibro.size+selPartidas.size)>0&&!confirm("¿Reemplazar la selección actual por los elementos del cruce?"))return
+    editar(revertirCruceManual(resultado,id))
+    setSelExtracto(new Set(snap.extracto.map(m=>m.id)))
+    setSelLibro(new Set(snap.libro.map(m=>m.id)))
+    setSelPartidas(new Set(snap.partidasQuitadas.map(p=>p.id)))
+    setJustificacion(cm.justificacion??"");filtrar("")
+    requestAnimationFrame(()=>{
+      pasos.current?.querySelectorAll<HTMLDetailsElement>(".pendientes > details.paso").forEach(d=>d.open=true)
+      pasos.current?.querySelector(".zona-manual")?.scrollIntoView({block:"center"})
+    })
+  }
   function deshacerCruceManual(id: string) {
     if (!resultado) return;
     if (!window.confirm("¿Revertir este cruce? Los movimientos vuelven a pendientes y las partidas anteriores se restauran.")) return;
@@ -605,7 +642,7 @@ export function PaginaCuenta() {
   }
 
   async function guardar(destino?:ResultadoConciliacion['etapa']) {
-    if (!resultado || !perfil || !cuenta || borrando || conflicto || guardando || cargandoPeriodo || borrador) return;
+    if (edicion || !resultado || !perfil || !cuenta || borrando || conflicto || guardando || cargandoPeriodo || borrador) return;
     setGuardando(true);
     setError(null);
     try {
@@ -620,13 +657,12 @@ export function PaginaCuenta() {
          etapa==="Devuelta"?{verificado:false,verificadoPor:undefined,verificadoEn:undefined}:{})}
       const trabajo=cola.current
       await trabajo.pendiente
-      const nuevaVersion=await guardarNuevaVersionConciliacion(registro,base?.version??0)
+      const origen=trabajo.revision&&listo?{uid:perfil.uid,revision:trabajo.revision}:undefined
+      const nuevaVersion=await guardarNuevaVersionConciliacion(registro,base?.version??0,origen)
+      if(trabajo!==cola.current)return
+      trabajo.revision=null;recuperado.current=null
       const nuevo={...registro,version:nuevaVersion}
       setSinHistorico(false);guardarBase(nuevo);guardarResultado(nuevo);setBorrador(null);alertaVersion(false);avisar("Versión guardada · "+new Date().toLocaleTimeString())
-      if(trabajo.revision&&listo){
-        try{await quitarBorrador(perfil.uid,cuenta.id,periodo,trabajo.revision);trabajo.revision=null}
-        catch{avisar("Versión guardada. Queda una copia en Borradores.")}
-      }
       historial([])
       const cruceManuales = resultado.crucesManuales ?? [];
       await registrarTrazabilidad({
@@ -647,6 +683,7 @@ export function PaginaCuenta() {
   }
 
   async function borrarConciliacionActual() {
+    if(edicion)return
     if (!cuenta || !perfil || perfil.rol !== "administrador") return;
     const confirmado = window.confirm(
       `¿Seguro que quieres archivar la conciliación de ${cuenta.banco} — ${periodo}? ` +
@@ -673,23 +710,35 @@ export function PaginaCuenta() {
     }
   }
 
+  const seleccion=calcularCruceSeleccion()
+  const incompletas=mostrarVistaPrevia&&resultado?resultado.partidasConciliatorias.map(p=>({p,...detalleImpresion(p,resultado)})).filter(d=>!d.fecha||!d.descripcion):[]
+  const mostrarContador=!!seleccion&&(seleccion.cantidad>0||!!edicion)&&!bloqueado&&!borrador
   if (!cuenta) return <p className="cargando">{error||"Cargando cuenta…"}</p>;
 
   return (
-    <div className="pagina-cuenta">
+    <div className={"pagina-cuenta"+(mostrarContador?" seleccion-activa":"")+(edicion?" editando-cruce":"")}>
       <h1>{cuenta.enlace}</h1>
       {conflicto&&<p className="banner-advertencia" role="alert">Otra sesión guardó una versión más reciente. Revise las versiones antes de recargar.</p>}
+      <div className="mando-cuenta no-imprimir">
+      <div className="atajos-pasos">
+        <button type="button" onClick={()=>desplegarPasos(true)}>Expandir todo</button>
+        <button type="button" onClick={()=>desplegarPasos(false)}>Contraer todo</button>
+        {resultado&&!bloqueado&&!borrador&&<button className="guardar-fijo" disabled={!!edicion||guardando||borrando||conflicto||cargandoPeriodo||leyendo>0||importando} onClick={()=>guardar()}>{guardando?"Guardando…":"Guardar conciliación"}</button>}
+        {edicion&&<strong>Edición de cruce · confirme o cancele abajo</strong>}
+      </div>
       <div className="barraControl no-imprimir">{periodo} · {base?.etapa||"Elaboración"} · Diferencia {fmtCOP(resultado?.saldoPendiente??0)} · {mensaje}
       {base?.nota&&<p>{base.nota}</p>}
       {borrador&&!bloqueado&&<button onClick={()=>{setResultado(borrador);setBorrador(null);avisar('Borrador recuperado')}}>Recuperar borrador</button>}
       {borrador&&!bloqueado&&<button onClick={()=>{if(confirm("¿Continuar con la versión guardada? El próximo cambio reemplazará su borrador."))setBorrador(null)}}>Continuar sin recuperar</button>}
-      {resultado&&!borrador&&!cargandoPeriodo&&<>
+      {resultado&&!edicion&&!borrador&&!cargandoPeriodo&&<>
       {!bloqueado&&<button disabled={guardando||conflicto} onClick={()=>guardar("Revisión")}>Enviar a revisión</button>}
       {perfil?.rol==="administrador"&&bloqueado&&<>
       {base?.etapa!=="Cerrada"&&<button disabled={guardando||conflicto} onClick={()=>guardar(base?.etapa==="Revisión"?"Aprobada":"Cerrada")}>{base?.etapa==="Revisión"?"Aprobar y verificar":"Cerrar"}</button>}
       <button disabled={guardando} onClick={()=>guardar("Devuelta")}>{base?.etapa==="Cerrada"?"Reabrir":"Devolver"}</button></>}
       <button onClick={async()=>historial(hist.length?[]:await versiones(cuenta.id,periodo))}>Comparar versiones</button>
       </>}</div>
+      {error&&<p role="alert" className="error">{error}</p>}
+      </div>
       {hist.length>0&&<table><thead><tr><th>Versión</th><th>Etapa</th><th>Banco</th><th>Libro</th><th>Diferencia</th><th>Observación</th></tr></thead><tbody>{hist.map((v,i)=><tr key={i}><td>{v.version}</td><td>{v.etapa}</td><td>{fmtCOP(v.saldoExtracto)}</td><td>{fmtCOP(v.saldoLibro)}</td><td>{fmtCOP(v.saldoPendiente)}</td><td>{v.nota}</td></tr>)}</tbody></table>}
       <p className="subtitulo">
         {cuenta.banco} · {cuenta.sinExtracto ? "sin extracto bancario digital (solo libro)" : `formato de extracto: ${cuenta.formatoExtracto}`} ·{" "}
@@ -697,7 +746,7 @@ export function PaginaCuenta() {
         {perfil?.rol === "administrador" && (
           <>
             {" · "}
-            <button className="boton-enlace" onClick={toggleSinExtracto}>
+            <button className="boton-enlace" disabled={!!edicion} onClick={toggleSinExtracto}>
               {cuenta.sinExtracto ? "Esta cuenta sí tiene extracto (quitar modo manual)" : "Esta cuenta no tiene extracto bancario"}
             </button>
           </>
@@ -715,11 +764,11 @@ export function PaginaCuenta() {
       <div className="selector-periodo">
         <label>
           Año
-          <input type="number" disabled={guardando||borrando||importando||leyendo>0} value={anio} onChange={(e) => setAnio(+e.target.value)} />
+          <input type="number" disabled={!!edicion||guardando||borrando||importando||leyendo>0} value={anio} onChange={(e) => setAnio(+e.target.value)} />
         </label>
         <label>
           Mes
-          <select disabled={guardando||borrando||importando||leyendo>0} value={mes} onChange={(e) => setMes(+e.target.value)}>
+          <select disabled={!!edicion||guardando||borrando||importando||leyendo>0} value={mes} onChange={(e) => setMes(+e.target.value)}>
             {MESES.map((m, i) => (
               <option key={m} value={i + 1}>{m}</option>
             ))}
@@ -731,11 +780,9 @@ export function PaginaCuenta() {
       <button onClick={()=>setMostrarVistaPrevia(true)}>Vista previa e impresión</button>
       <button onClick={()=>exportarConciliacionXlsx(cuenta,resultado,firmantes)}>Exportar XLSX</button>
       <span>Edición bloqueada · {base?.etapa}</span></div>}
-      <div className="atajos-pasos no-imprimir">
-        <strong>Etapas de conciliación</strong>
-        <button type="button" onClick={()=>desplegarPasos(true)}>Expandir todo</button>
-        <button type="button" onClick={()=>desplegarPasos(false)}>Contraer todo</button>
-      </div>
+      {mostrarContador&&seleccion&&<ContadorCruce c={seleccion} editando={!!edicion}
+        ocupado={guardando||borrando||conflicto} confirmar={confirmarCruceManual} cancelar={limpiarSeleccion}
+        quitar={(origen,id)=>origen==="extracto"?toggleSelExtracto(id):origen==="libro"?toggleSelLibro(id):toggleSelPartida(id)}/>}
       <fieldset ref={pasos} key={clave} disabled={bloqueado||guardando||cargandoPeriodo||!!borrador||leyendo>0||importando}>
       <Paso titulo="Archivos del período" detalle={periodo} abierto={!resultado}><div className="dropzone">
         <label>
@@ -797,7 +844,7 @@ export function PaginaCuenta() {
       {advertenciasParseo.map((a, i) => (
         <p key={i} className="advertencia-linea">⚠ {a}</p>
       ))}
-      {error && <p className="error">{error}</p>}
+
 
       <Paso titulo="Partidas anteriores" detalle={partidasAnteriores.length}>
         <p className="ayuda">
@@ -834,7 +881,7 @@ export function PaginaCuenta() {
           <input type="date" title="Fecha original de la partida" aria-label="Fecha original de la partida" value={fechaManual} onChange={e=>fechaPartida(e.target.value)}/>
           <input
             type="text"
-            placeholder="Descripción / motivo"
+            placeholder="Descripción obligatoria"
             value={nuevaPartidaDescripcion}
             onChange={(e) => setNuevaPartidaDescripcion(e.target.value)}
           />
@@ -844,7 +891,7 @@ export function PaginaCuenta() {
             value={nuevaPartidaValor}
             onChange={(e) => setNuevaPartidaValor(e.target.value)}
           />
-          <button disabled={!nuevaPartidaTipo || !nuevaPartidaValor} onClick={agregarPartidaAnteriorManual}>
+          <button disabled={!nuevaPartidaTipo || !nuevaPartidaValor || !fechaManual || !nuevaPartidaDescripcion.trim()} onClick={agregarPartidaAnteriorManual}>
             Agregar partida anterior
           </button>
         </div>
@@ -992,7 +1039,7 @@ export function PaginaCuenta() {
                           <td>{cm.justificacion ?? "—"}</td>
                           <td>
                             {cm.snapshot
-                              ? <button onClick={() => deshacerCruceManual(cm.id)}>Revertir cruce</button>
+                              ? <><button onClick={()=>editarCruceManual(cm.id)}>Editar cruce</button> <button onClick={() => deshacerCruceManual(cm.id)}>Deshacer cruce</button></>
                               : <small>No reversible (guardado antes de esta función)</small>}
                           </td>
                         </tr>
@@ -1050,7 +1097,7 @@ export function PaginaCuenta() {
             )}
             {perfil?.rol === "administrador" && (
               <button onClick={borrarConciliacionActual} disabled={borrando||bloqueado||!base} className="boton-peligro">
-                {borrando ? "Borrando…" : "Archivar conciliación"}
+                {borrando ? "Borrando…" : "Enviar conciliación a la papelera"}
               </button>
             )}
           </div>
@@ -1101,7 +1148,7 @@ export function PaginaCuenta() {
           )}
 
           {hayPorClasificar && (
-            <div className="pendientes">
+            <div className="pendientes zona-manual">
               <Paso titulo="Conciliación manual · instrucciones y descarga">
               <p className="ayuda">
                 <strong>Cruzar</strong> selecciona 2 o más elementos (movimientos pendientes del banco
@@ -1225,7 +1272,7 @@ export function PaginaCuenta() {
                 })()}
                 <button
                   onClick={confirmarCruceManual}
-                  disabled={selExtracto.size + selLibro.size + selPartidas.size < 2}
+                  disabled={!seleccion||seleccion.cantidad<2||seleccion.signosOpuestos||conflicto}
                 >
                   Confirmar cruce manual ({selExtracto.size + selLibro.size + selPartidas.size} seleccionados)
                 </button>
@@ -1236,10 +1283,13 @@ export function PaginaCuenta() {
           {resultado.partidasConciliatorias.length > 0 && (
             <Paso titulo="Partidas conciliatorias registradas" detalle={resultado.partidasConciliatorias.length}>
               <table>
-                <thead><tr><th>Tipo</th><th>Fecha</th><th>Descripción</th><th>Valor</th></tr></thead>
+                <thead><tr><th>Tipo</th><th>Fecha</th><th>Descripción</th><th>Valor</th><th>Clasificación</th></tr></thead>
                 <tbody>
                   {resultado.partidasConciliatorias.map((p) => (
-                    <tr key={p.id}><td>{p.tipo}</td><td>{fmtFechaCorta(p.fecha, periodo) || "—"}</td><td>{p.descripcion}</td><td>{fmtCOP(p.valorAbsoluto)}</td></tr>
+                    <tr key={p.id}><td>{p.tipo}</td><td>{fmtFechaCorta(p.fecha, periodo) || "—"}</td><td>{p.descripcion}</td><td>{fmtCOP(p.valorAbsoluto)}</td>
+                    <td>{!bloqueado&&<EditorPartida partida={p}
+                      cambiar={(tipo,motivo)=>setResultado(cambiarClasificacion(resultado,p.id,tipo,motivo))}
+                      quitar={()=>{setResultado(revertirClasificacion(resultado,p.id));filtrar("");avisar("Clasificación quitada. Movimiento devuelto a pendientes.")}}/>}</td></tr>
                   ))}
                 </tbody>
               </table>
@@ -1270,6 +1320,23 @@ export function PaginaCuenta() {
                 </div>
               )}
 
+              {incompletas.length>0&&<details className="aviso-vp no-imprimir">
+                <summary>{incompletas.length} partida(s) con datos por completar. Si falta la fecha original se imprime el corte del período.</summary>
+                {incompletas.map(({p,fecha,descripcion})=><form key={p.id} className="edita-partida" onSubmit={e=>{
+                  e.preventDefault()
+                  if(bloqueado||guardando||edicion||borrador)return
+                  const datos=new FormData(e.currentTarget)
+                  const fecha=String(datos.get("fecha")||""),descripcion=String(datos.get("descripcion")||"").trim()
+                  if(!fecha||!descripcion)return
+                  setResultado({...resultado,partidasConciliatorias:resultado.partidasConciliatorias.map(x=>x.id===p.id?{...x,fecha,descripcion}:x)})
+                }}>
+                  <span>{p.tipo} · {fmtCOP(p.valorAbsoluto)}</span>
+                  <input type="date" aria-label="Fecha original" name="fecha" required defaultValue={fecha} readOnly={!!fecha||bloqueado}/>
+                  <input aria-label="Descripción" name="descripcion" placeholder="Descripción" required defaultValue={descripcion} readOnly={bloqueado} style={{flex:1}}/>
+                  {!bloqueado&&<button disabled={guardando||!!edicion||!!borrador}>Aplicar a la conciliación</button>}
+                </form>)}
+                {!bloqueado&&<p>Al terminar, cierra la vista previa y guarda la conciliación para conservar los datos.</p>}
+              </details>}
               <div className="vista-previa-hoja">
                 <FormatoImpresion cuenta={cuenta} resultado={resultado} firmantes={firmantes} />
               </div>

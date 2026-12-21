@@ -1,3 +1,4 @@
+import {Link} from "react-router-dom"
 import {identificarCuenta} from "../engine/archivos"
 import {recuperar,guardarBorrador} from "../firebase/seguimiento"
 import {useState} from "react"
@@ -9,13 +10,14 @@ import {parseLibroSigam} from "../parsers/parseLibroSigam"
 import {validar,huella} from "../engine/control"
 import {reconciliar} from "../engine/reconciliar"
 import {derivarPartidasAnteriores} from "../engine/partidasAnteriores"
-import {obtenerUltimaConciliacion,periodoAnterior} from "../firebase/datos"
+import {obtenerUltimaConciliacion,periodoArchivado,periodoAnterior} from "../firebase/datos"
 import type {Cuenta,LibroNormalizado,ExtractoNormalizado} from "../types/domain"
 type F={nombre:string,id:string,info?:string,h:string,e?:ExtractoNormalizado,l?:LibroNormalizado,aviso?:string}
 export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:string,refrescar:()=>void}){
+ const [creadas,listar]=useState<Cuenta[]>([])
  const [lista,set]=useState<F[]>([]),[ocupado,busy]=useState(false),[log,msg]=useState<string[]>([])
  async function leer(files:FileList){
- busy(true);msg([])
+ busy(true);msg([]);listar([])
  const filas:F[]=[]
  for(const file of Array.from(files))try{
  const f:F={nombre:file.name,h:await huella(file),id:""}
@@ -42,7 +44,7 @@ export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:st
  set(filas);busy(false)
  }
  async function procesar(){
- busy(true);msg([])
+ busy(true);msg([]);listar([])
  for(const c of cuentas){
  const par=lista.filter(f=>f.id===c.id)
  if(!par.length)continue
@@ -51,12 +53,13 @@ export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:st
  if(!e||!l||par.length!==2||c.sinExtracto)throw Error("Requiere un extracto y un libro. Revise la asignación.")
  const actual=await obtenerUltimaConciliacion(c.id,p)
  if(actual||await recuperar(uid,c.id,p))throw Error("Ya hay versión o borrador. Revise individualmente.")
+ if(await periodoArchivado(c.id,p))throw Error("Un administrador debe restaurar el período desde la papelera.")
  const prev=await obtenerUltimaConciliacion(c.id,periodoAnterior(p))
  const avisos=validar(c,p,l,e,prev).concat(par.map(f=>f.aviso||"").filter(Boolean))
  if(avisos.length&&!confirm([c.enlace,...avisos,"¿Crear borrador?"].join("\n")))continue
  const r=reconciliar({cuentaId:c.id,periodo:p,movimientosLibro:l.movimientos,movimientosExtracto:e.movimientos,saldoLibro:l.saldoFinal,saldoExtracto:e.saldoActual,intereses:e.intereses,interesesResumen:e.interesesResumen,saldoInicialLibro:l.saldoAnterior,saldoInicialBanco:e.saldoAnterior,reglas:c.reglasMatching,creadoPor:uid,version:1,partidasAnteriores:derivarPartidasAnteriores(prev)})
  await guardarBorrador(uid,{...r,archivos:par.map(x=>x.h)},0,null)
- msg(x=>[...x,c.enlace+" · Borrador · "+r.estado])
+ listar(prev=>[...prev,c])
  }catch(e){msg(x=>[...x,c.enlace+" · "+e])}
  }
  busy(false);refrescar()
@@ -78,5 +81,6 @@ export function Lote({cuentas,p,uid,refrescar}:{cuentas:Cuenta[],p:string,uid:st
  <input type="file" aria-label="Libros SIGAM y extractos bancarios" aria-describedby="guia-archivos" multiple disabled={ocupado} accept=".txt,.docx,.xlsx,.xls" onChange={e=>{if(e.target.files)leer(e.target.files);e.target.value=""}}/>
  {lista.map(f=><p key={f.h}>{f.nombre} · {f.e?.banco||"Libro"} {f.e?.periodo} · <strong>{(f.e??f.l)!.movimientos.length||"Sin"} movimientos</strong> {!f.id&&f.info} <select disabled={ocupado} value={f.id} onChange={e=>set(lista.map(x=>x===f?{...x,id:e.target.value}:x))}><option value="">Asignar cuenta</option>{cuentas.map(c=><option key={c.id} value={c.id}>{c.banco} · {c.enlace} {c.numeroCuenta}</option>)}</select></p>)}
  <button disabled={ocupado||!lista.length||lista.some(x=>!x.id)} onClick={procesar}>{ocupado?"Procesando…":"Procesar todas como borradores"}</button>
+ {creadas.map(c=><p key={c.id}>{c.enlace} · Borrador creado · <Link to={"/cuentas/"+c.id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)}>Abrir y guardar conciliación</Link></p>)}
  {log.map((x,i)=><p key={i}>{x}</p>)}</section>
 }

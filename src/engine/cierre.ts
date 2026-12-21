@@ -17,7 +17,7 @@ export function proyeccion(r:Resultado){
 }
 
 export function partidaNatural(m:Movimiento,periodo:string):PartidaAnterior{
-  return {id:"manual-"+m.id,descripcion:m.descripcion,tipo:tipoNatural(m),
+  return {id:"manual-"+m.id,clasificacion:{original:{...m},motivo:""},descripcion:m.descripcion,tipo:tipoNatural(m),
     valorAbsoluto:Math.abs(m.valor),matched:true,fecha:fechaOrigen(m.fecha,periodo)}
 }
 
@@ -35,5 +35,6 @@ export function calcularResto(movsExtracto:Movimiento[],movsLibro:Movimiento[],p
     const tipo=Math.abs(b)>Math.abs(l)?(b<0?"PBNL":soloRend?"REND":"CBNL"):(l<0?"PLNB":"CLNB")
     restante={tipo,valor}
   }
-  return {movsExtracto,movsLibro,partidas,restante,signosOpuestos,banco:b/100,libro:l/100}
+  return {movsExtracto,movsLibro,partidas,restante,signosOpuestos,banco:b/100,libro:l/100,
+    cantidad:movsExtracto.length+movsLibro.length+partidas.length,diferencia:(b-l)/100}
 }

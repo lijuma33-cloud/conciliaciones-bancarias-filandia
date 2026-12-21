@@ -73,7 +73,7 @@ export async function obtenerUltimaConciliacion(
 
 /** Guarda una NUEVA versión — nunca sobrescribe una existente. */
 export async function guardarNuevaVersionConciliacion(
-  resultado: ResultadoConciliacion, base:number
+  resultado: ResultadoConciliacion, base:number, borrador?:{uid:string,revision:string}
 ): Promise<number> {
   const ref=doc(db,"cuentas",resultado.cuentaId,"conciliaciones",resultado.periodo)
   const ultima=await obtenerUltimaConciliacion(resultado.cuentaId,resultado.periodo)
@@ -82,7 +82,16 @@ export async function guardarNuevaVersionConciliacion(
     const cuenta=(await tx.get(doc(db,"cuentas",resultado.cuentaId))).data()
     if(!cuenta||cuenta.archivada)throw Error("La cuenta está archivada o no está disponible.")
     const antes=(await tx.get(ref)).data()
-    if(antes?.archivada||(antes?.version??base)!==base)throw Error("Período modificado o archivado. Recargue.")
+    if(antes?.archivada)throw Error("Un administrador debe restaurar el período desde la papelera antes de guardar.")
+    if((antes?.version??base)!==base)throw Error("Período modificado o archivado. Recargue.")
+    // La promoción a versión y el retiro del borrador son una sola operación.
+    if(borrador){
+      const d=doc(db,"usuarios",borrador.uid,"borradores",resultado.cuentaId+"_"+resultado.periodo)
+      const pendiente=(await tx.get(d)).data()
+      if(pendiente?.revision!==borrador.revision||pendiente.base!==base)
+        throw Error("El borrador cambió en otra sesión. Recargue y revise antes de guardar.")
+      tx.delete(d)
+    }
     const version=base+1
     const {estado,saldoPendiente,saldoLibro,saldoExtracto,verificado=false,etapa="Elaboración",nota=""}=resultado
     if(antes?.etapa==="Cerrada" && (etapa!=="Devuelta"||!nota.trim())) throw Error("Se requiere reapertura justificada")
@@ -146,4 +155,8 @@ export async function papelera(){
 }
 export async function versiones(id:string,p:string){
  return (await getDocs(collection(db,"cuentas",id,"conciliaciones",p,"versiones"))).docs.map(d=>d.data() as ResultadoConciliacion).sort((a,b)=>b.version-a.version)
+}
+
+export async function periodoArchivado(id:string,p:string){
+  return (await getDoc(doc(db,"cuentas",id,"conciliaciones",p))).data()?.archivada===true
 }

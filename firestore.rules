@@ -115,6 +115,8 @@ service cloud.firestore {
           resource.data.get("archivada",false) == false && request.resource.data.get("archivada",false)==false &&
           request.resource.data.version == resource.data.get("version",0)+1);
 
+        // El retiro de una conciliación es un archivo reversible reservado al administrador.
+        allow delete: if false;
         match /versiones/{versionId} {
           function enlazada(){
             let ref = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo);

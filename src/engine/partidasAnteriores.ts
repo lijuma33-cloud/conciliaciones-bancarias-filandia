@@ -1,3 +1,4 @@
+import {detalleImpresion} from "../utils/detalleImpresion"
 import {fechaOrigen} from "./control"
 // ══════════════════════════════════════════════════════════════════
 // Partidas anteriores del período actual = lo que quedó pendiente en
@@ -31,7 +32,7 @@ export function derivarPartidasAnteriores(previo: ResultadoConciliacion | null):
   }));
 
   const deArrastre: PartidaAnterior[] = previo.partidasConciliatorias.map((p) => ({
-    ...p,
+    ...p, fecha:detalleImpresion(p,previo).fecha||undefined, clasificacion:undefined,
     id: `prev-arr-${p.id}`,
     matched: false,
   }));

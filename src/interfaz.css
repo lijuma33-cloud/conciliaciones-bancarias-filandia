@@ -150,3 +150,28 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .paso thead th{background:#edf3fa}
 @media(max-width:600px){.pagina-cuenta .paso>summary{font-size:.85rem;padding:10px}.contenido-paso{padding:8px}.atajos-pasos strong{width:100%}}
 }
+
+.mando-cuenta{position:sticky;top:0;z-index:12;background:#f4f7fb;padding:6px 0}
+.mando-cuenta .barraControl{position:static;margin:5px 0 0;padding:6px 10px}
+.mando-cuenta .atajos-pasos{margin:0}
+.mando-cuenta .guardar-fijo{margin-left:auto;background:#125496;color:white}
+.contador-cruce,.edita-partida,.botones-cruce{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.contador-cruce{position:fixed;bottom:12px;left:calc(var(--menu) + 16px);right:16px;max-width:1260px;margin:auto;z-index:14;padding:12px;background:white;border:1px solid #c2d6eb;border-radius:14px;box-shadow:0 6px 28px #13386130;justify-content:space-between;font-size:.86rem}
+.contador-cruce summary{cursor:pointer;font-weight:700;color:#125496}
+.lista-seleccion{position:absolute;bottom:100%;left:0;width:min(520px,100%);max-height:35vh;overflow:auto;background:white;box-shadow:0 0 18px #15345126;padding:8px}
+.lista-seleccion button,.botones-cruce button:last-child{background:#edf4fa;color:#144472}
+.lista-seleccion button{width:100%;text-align:left;margin:2px 0;white-space:normal}
+.sumas-cruce{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;flex:1;min-width:min(370px,100%);overflow-wrap:anywhere}
+.sumas-cruce span{padding:5px}
+.sumas-cruce b{display:block}
+.sumas-cruce span:last-child{background:#fff3db;color:#884300;border-radius:6px}
+.exacto .sumas-cruce span:last-child{background:#daf7eb;color:#006341}
+.seleccion-activa{padding-bottom:240px}
+.editando-cruce fieldset > :not(.resultado-conciliacion),.editando-cruce .resultado-conciliacion > :not(.zona-manual),.editando-cruce .clasificar-partida{display:none}
+@media(max-width:1020px){.contador-cruce{left:8px;right:8px;bottom:5px}}
+@media(max-width:740px){
+ .contador-cruce,.mando-cuenta .atajos-pasos{padding:4px;gap:4px;font-size:.75rem}
+ .sumas-cruce{gap:0;min-width:100%}
+ .contador-cruce button,.mando-cuenta button,.mando-cuenta .atajos-pasos button{font-size:.74rem;padding:5px}
+ .mando-cuenta .barraControl{max-height:18vh;overflow:auto}
+}

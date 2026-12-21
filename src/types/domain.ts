@@ -43,6 +43,7 @@ export interface LibroNormalizado {
 export type TipoPartidaAnterior = "CLNB" | "CBNL" | "PLNB" | "PBNL" | "REND";
 
 export interface PartidaAnterior {
+  clasificacion?: { original: Movimiento; motivo: string };
   id: string;
   descripcion: string;
   tipo: TipoPartidaAnterior;
