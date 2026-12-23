@@ -5,11 +5,13 @@ import {Link} from "react-router-dom"
 import * as XLSX from "xlsx"
 import {registrarTrazabilidad,listarCuentas,obtenerUltimaConciliacion,periodoAnterior,papelera,historicoDeCuenta} from "../firebase/datos"
 import {useAuth} from "../firebase/AuthContext"
-import {derivarPartidasAnteriores} from "../engine/partidasAnteriores"
+import {agruparCuentas,pendientesGestion,ultimoPeriodo} from "../engine/antiguedad"
+import {PreviaGestion} from "../components/PreviaGestion"
+import {Fragment} from "react"
 import {fmtCOP as cop} from "../utils/normalizacion"
 import type {Cuenta,ResultadoConciliacion as R} from "../types/domain"
 import {Lote} from "./Lote"
-type Fila={c:Cuenta,r:R|null,h:{periodo:string,estado?:string}[]}
+type Fila={c:Cuenta,ultima:R|null,r:R|null,h:{periodo:string,estado?:string}[]}
 const hoy=new Date()
 const inicial=new Date(hoy.getFullYear(),hoy.getMonth()-1,15).toISOString().slice(0,7)
 const url=(id:string,p:string)=>"/cuentas/"+id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)
@@ -46,6 +48,9 @@ export function Centro(){
  const [anual,mostrarAnual]=useState("")
  const [pap,recuperar]=useState<Awaited<ReturnType<typeof papelera>>>([])
  const [limites,ajustar]=useState<number[]>(()=>leer("rangos:"+uid).length?leer("rangos:"+uid):[30,60,90])
+ const [abierta,abrir]=useState("")
+ const [previa,imprimir]=useState<{c:Cuenta,r:R}|null>(null)
+ useEffect(()=>{abrir("");imprimir(null)},[tab,p,n])
  const refrescar=()=>cambio(x=>x+1)
  useEffect(()=>{
  let ok=true;err("");set([]);cargar(true)
@@ -57,31 +62,35 @@ export function Centro(){
  if(!ok)return
  rows.push(...await Promise.all(cuentas.slice(i,i+8).map(async c=>{
  const [r,h]=await Promise.all([obtenerUltimaConciliacion(c.id,p),historicoDeCuenta(c.id)])
- return {c,r,h}
+ const mes=ultimoPeriodo(h,p)
+ const ultima=r??(mes&&mes!==p?await obtenerUltimaConciliacion(c.id,mes):null)
+ return {c,r,h,ultima}
  })))
  }
  if(ok){set(rows);cargar(false)}
  })().catch(e=>ok&&(cargar(false),err(String(e))))
  return ()=>{ok=false}
- },[p])
+ },[p,n])
  useEffect(()=>{if(tab==="Papelera"&&perfil?.rol==="administrador")papelera().then(recuperar).catch(e=>err(String(e)))},[tab,n])
- const partidas=filas.flatMap(({c,r})=>derivarPartidasAnteriores(r).map(a=>{
+ const partidas=filas.flatMap(({c,ultima})=>!ultima?[]:pendientesGestion(ultima).map(a=>{
  const dias=a.fecha&&/^\d{4}-\d\d-\d\d$/.test(a.fecha)?Math.floor((Date.now()-Date.parse(a.fecha+"T00:00:00"))/86400000):NaN
  const k=JSON.stringify([c.id,a.id.replace(/^(prev-arr-)+/,""),a.fecha,a.tipo,a.valorAbsoluto,a.descripcion])
  const g:Gestion|undefined=mapa.get(k)?.[0]
  const nivel=isNaN(dias)||dias<0?"Sin fecha válida":dias>limites[2]?"Crítica":dias>limites[1]?"Prioritaria":dias>limites[0]?"Seguimiento":"Reciente"
- return {c,a,dias,k,nivel,g,vencida:!!g?.plazo&&!g.solucion&&g.plazo<new Date().toLocaleDateString("sv-SE")}
+ return {c,r:ultima,a,dias,k,nivel,g,vencida:!!g?.plazo&&!g.solucion&&g.plazo<new Date().toLocaleDateString("sv-SE")}
  })).sort((a,b)=>(b.dias||0)-(a.dias||0))
  const cerradas=filas.filter(x=>x.r?.estado==="CONCILIADA").length
  const alertas=filas.filter(x=>!x.r||x.r.estado!=="CONCILIADA"||["Revisión","Devuelta"].includes(x.r.etapa||"")||x.r.pendientesExtracto.length+x.r.pendientesLibro.length>0)
  const criticas=partidas.filter(x=>x.nivel==="Crítica"||x.vencida)
+ const consulta=q.toLowerCase().trim()
+ const grupos=agruparCuentas((tab==="Alertas"?criticas:partidas).filter(x=>[x.c.banco,x.c.numeroCuenta,x.c.enlace,x.a.tipo,x.a.descripcion,x.nivel,x.g?.responsable].join(" ").toLowerCase().includes(consulta)),limites)
  const intereses=suma(filas.map(x=>x.r?.interesesMes??x.r?.intereses??0))
  const auto=suma(filas.map(x=>x.r?.cruzados.length||0)),manual=suma(filas.map(x=>x.r?.crucesManuales?.length||0))
  const resumen=filas.map(({c,r})=>({Cuenta:c.enlace,Banco:c.banco,Periodo:p,Estado:r?.estado||"Sin conciliar",Etapa:r?.etapa||"—",Responsable:r?.responsable||"—",Saldo:r?.saldoExtracto,Libro:r?.saldoLibro,Diferencia:r?.saldoPendiente,Intereses:r?.interesesMes??r?.intereses}))
  const exportar=()=>{
  const wb=XLSX.utils.book_new()
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(resumen),"Cuentas")
- XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(partidas.map(({c,a,dias,nivel,g})=>({Cuenta:c.enlace,Fecha:a.fecha,Tipo:a.tipo,Concepto:a.descripcion,Valor:a.valorAbsoluto,Días:isNaN(dias)?"":dias,Nivel:nivel,...g}))),"Partidas")
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(partidas.map(({c,r,a,dias,nivel,g})=>({Banco:c.banco,Cuenta:c.enlace,Periodo:r.periodo,Fecha:a.fecha,Tipo:a.tipo,Concepto:a.descripcion,Valor:a.valorAbsoluto,Días:isNaN(dias)?"":dias,Nivel:nivel,...g}))),"Partidas")
  XLSX.writeFile(wb,"Informe-"+p+".xlsx")
  }
  const meses=[p];while(meses.length<6)meses.unshift(periodoAnterior(meses[0]))
@@ -129,9 +138,33 @@ export function Centro(){
  {["Partidas","Alertas"].includes(tab)&&<>
  <h2>Antigüedad al día de hoy</h2>
  <button onClick={()=>{const a=prompt("Límites de días separados por coma",limites.join(","))?.split(",").map(Number);if(a&&a.length===3&&a.every((v,i)=>Number.isInteger(v)&&v>(a[i-1]||0))){ajustar(a);localStorage.setItem("rangos:"+uid,JSON.stringify(a))}}}>Rangos · {limites.join(" / ")} días</button>
- <input placeholder="Filtrar partidas" value={q} onChange={e=>buscar(e.target.value)}/>
- <table><thead><tr><th>Cuenta</th><th>Origen</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
- {(tab==="Alertas"?criticas:partidas).filter(x=>[x.c.enlace,x.a.descripcion,x.nivel,x.g?.responsable].join(" ").toLowerCase().includes(q.toLowerCase())).map(({c,a,k,dias,nivel,vencida})=><tr key={k}><td><Link to={url(c.id,p)}>{c.enlace}</Link></td><td>{a.fecha||"—"}</td><td>{a.tipo} · {a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)?"—":dias}</td><td>{nivel}{vencida?" · Vencida":""}</td><td><Seguimiento k={k} lista={mapa.get(k)||[]}/></td></tr>)}</tbody></table></>}
+ <input aria-label="Buscar en pendientes" placeholder="Banco, cuenta, tipo o concepto" value={q} onChange={e=>{buscar(e.target.value);abrir("")}}/>
+ <p>Última conciliación guardada por cuenta hasta {p}. Los rendimientos se consultan por separado. Selecciona una cuenta para revisar sus partidas.</p>
+ {!cargando&&!error&&!grupos.length&&<p role="status">{consulta?"Sin coincidencias.":"No hay partidas pendientes en esta vista."}</p>}
+ {grupos.length>0&&<div className="tabla-antiguedad"><table>
+ <thead><tr><th>Banco / cuenta</th><th>Último mes</th><th>0–{limites[0]} días</th><th>{limites[0]+1}–{limites[1]}</th><th>{limites[1]+1}–{limites[2]}</th><th>Más de {limites[2]}</th><th>Sin fecha</th><th>Partidas</th><th>Valor bruto</th></tr></thead>
+ <tbody>{grupos.map(({c,detalle,rangos,total},i)=>{
+ const r=detalle[0].r
+ const ver=abierta===c.id
+ return <Fragment key={c.id}>
+ {(i===0||grupos[i-1].c.banco!==c.banco)&&<tr className="nombre-banco"><th colSpan={9}>{c.banco}</th></tr>}
+ <tr className="cuenta-antigua" onClick={()=>abrir(ver?"":c.id)}>
+ <td><button type="button" aria-expanded={ver}>{ver?"▾":"▸"} {c.enlace}</button></td>
+ <td>{r.periodo}</td>{rangos.map((n,j)=><td key={j} className={j===3&&n?"rango-critico":""}>{n||"—"}</td>)}
+ <td><strong>{detalle.length}</strong></td><td>{cop(total/100)}</td></tr>
+ {ver&&<tr><td colSpan={9}>
+ <div className="detalle-antiguedad">
+ <div className="acciones-antiguedad"><strong>{c.banco} · {c.numeroCuenta||c.enlace}</strong>
+ <button onClick={()=>imprimir({c,r})}>Vista previa de la conciliación · {r.periodo}</button>
+ <Link to={url(c.id,r.periodo)}>Abrir conciliación</Link></div>
+ <table><thead><tr><th>Origen</th><th>Tipo</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
+ {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k}><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida?" · Vencida":""}</td><td><Seguimiento k={k} lista={mapa.get(k)||[]}/></td></tr>)}
+ </tbody></table>
+ <button onClick={()=>abrir("")}>Cerrar detalle</button>
+ </div></td></tr>}
+ </Fragment>
+ })}</tbody></table></div>}
+ {previa&&<PreviaGestion {...previa} cerrar={()=>imprimir(null)}/>}</>}
  {tab==="Carga masiva"&&<Lote key={p} cuentas={filas.map(x=>x.c)} p={p} uid={uid} refrescar={refrescar} cargando={cargando}/>}
  {tab==="Borradores"&&<section><h2>Mis borradores</h2><p>Solo tú puedes ver estos borradores. Recupera el trabajo desde la cuenta correspondiente.</p>{!borradores.length&&"Sin borradores"}{borradores.map(({revision,r,fecha,base})=><article className="filaBorrador" key={revision}><div><strong>{filas.find(x=>x.c.id===r.cuentaId)?.c.enlace||r.cuentaId} · {r.periodo}</strong><p>Versión base {base} · Diferencia {cop(r.saldoPendiente)} · {new Date(fecha).toLocaleString()}</p></div><Link to={url(r.cuentaId,r.periodo)}>Abrir cuenta</Link>
  <a href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(r,null,2))} download={"borrador-"+r.cuentaId+"-"+r.periodo+".json"}>Descargar copia</a>

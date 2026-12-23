@@ -217,3 +217,24 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .regularizar[open]{min-width:210px;text-align:left}
 .regularizar input,.regularizar select{min-width:0;padding:6px;border:1px solid #b8cadd;border-radius:6px}
 @media print{.continuidad{display:none}}
+
+.tabla-antiguedad{overflow-x:auto}
+.centro .tabla-antiguedad>table>tbody>tr.nombre-banco th{position:static;text-align:left;padding:8px 14px;background:#dceaf9;color:#164775}
+.centro .tabla-antiguedad .cuenta-antigua{cursor:pointer}
+.centro .tabla-antiguedad .cuenta-antigua td{padding:10px 8px;text-align:center;white-space:nowrap}
+.centro .tabla-antiguedad .cuenta-antigua td:first-child{text-align:left}
+.tabla-antiguedad .cuenta-antigua button:first-of-type{background:transparent;color:#175190;padding:6px;border:0;box-shadow:none}
+.tabla-antiguedad .cuenta-antigua button[aria-expanded=true]{background:#eaf4ff}
+.rango-critico{color:#a32b20;font-weight:700}
+.acciones-antiguedad{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+.acciones-antiguedad strong{margin-right:auto}
+.detalle-antiguedad{padding:14px;border-left:4px solid #2263a1;background:#f3f7fb}
+.previa-gestion{border:0;border-radius:12px;width:min(900px,96vw);max-height:92vh;padding:0}
+.previa-gestion::backdrop{background:#0d213c99}
+.previa-gestion .modal-cabecera{gap:8px;flex-wrap:wrap}
+.previa-gestion h3{margin-right:auto}
+@media print{
+ body:has(.previa-gestion[open]) > :not(.previa-gestion){display:none!important}
+ .previa-gestion[open],.previa-gestion .vista-previa-hoja,.previa-gestion .formato-impresion{position:static!important;overflow:visible;width:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:white}
+ .previa-gestion::backdrop{background:none}
+}

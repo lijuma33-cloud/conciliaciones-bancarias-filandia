@@ -277,3 +277,29 @@ test("Apertura separada, ajuste previo sin duplicar y regularización auditable"
  assert.equal(r.partidasConciliatorias.length,1)
  assert.equal(fin.regularizaciones.length,2)
 })
+
+import {pendientesGestion,agruparCuentas,ultimoPeriodo} from "./src/engine/antiguedad"
+test("Antigüedad excluye cuentas vacías y rendimientos sin alterar el informe original",()=>{
+ const r=ejecutar({intereses:200})
+ assert.deepEqual(pendientesGestion(null),[])
+ assert.deepEqual(pendientesGestion(r),[])
+ assert.equal(r.partidasConciliatorias.length,1)
+ const mixto={...r,partidasConciliatorias:[...r.partidasConciliatorias,partida("a",120,"PLNB")],pendientesLibro:[mov("b",55)]}
+ assert.deepEqual(pendientesGestion(mixto).map(a=>a.tipo),["PLNB","CLNB"])
+ assert.equal(mixto.partidasConciliatorias.length,2)
+})
+test("Rangos por cuenta sin mezclar cuentas del mismo banco ni duplicar límites",()=>{
+ const filas=[0,30,31,60,61,90,91,NaN].map((dias,i)=>({c:{id:"1",enlace:"1",banco:"Agrario"},dias,a:partida(String(i),10.01)}))
+ filas.push({...filas[1],c:{id:"2",enlace:"2",banco:"Agrario"}})
+ const grupos=agruparCuentas(filas,[30,60,90])
+ assert.equal(grupos.length,2)
+ assert.deepEqual(grupos[0].rangos,[2,2,2,1,1])
+ assert.equal(grupos[0].total,8008)
+ assert.equal(grupos[1].detalle.length,1)
+})
+test("Consulta la última conciliación hasta el período elegido sin tomar meses posteriores",()=>{
+ const h=["2026-12","2026-01","2026-10"].map(periodo=>({periodo}))
+ assert.equal(ultimoPeriodo(h,"2026-11"),"2026-10")
+ assert.equal(ultimoPeriodo(h,"2026-12"),"2026-12")
+ assert.equal(ultimoPeriodo(h,"2025-12"),"")
+})
