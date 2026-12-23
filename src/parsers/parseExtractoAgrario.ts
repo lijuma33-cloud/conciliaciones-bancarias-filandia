@@ -39,6 +39,7 @@ async function parseExtractoAgrarioDocx(file: File): Promise<ResultadoParseoAgra
     .filter(Boolean);
 
   const textoPlano = parrafosTexto.join("\n");
+  const cuenta=numeroAgrario(textoPlano);
 
   // 1. Período
   const periodo = extraerPeriodo(textoPlano);
@@ -61,7 +62,7 @@ async function parseExtractoAgrarioDocx(file: File): Promise<ResultadoParseoAgra
       const dudosas=tablas.some(t=>filasDeTabla(t).some(f=>/^\d{1,2}(?:\/\d{1,2})?$/.test(f[0]?.trim())&&f.length>=5))
       const totales=Array.from(texto.matchAll(/(?:INTERESES|TOTAL (?:ABONOS|CARGOS|CREDITOS|DEBITOS))[\s:$]*([-\d.,]+)/g),m=>m[1])
       const saldo=verificarSinMovimientos(anterior,final,totales,dudosas)
-      return {extracto:{banco:"Agrario",cliente:"",cuenta:"",periodo,saldoAnterior:saldo,saldoActual:saldo,intereses:0,movimientos:[]},advertencias}
+      return {extracto:{banco:"Agrario",cliente:"",cuenta,periodo,saldoAnterior:saldo,saldoActual:saldo,intereses:0,movimientos:[]},advertencias}
     }
     throw new Error(
       "No se encontró una tabla de movimientos válida en el .docx. " +
@@ -169,7 +170,7 @@ async function parseExtractoAgrarioDocx(file: File): Promise<ResultadoParseoAgra
     extracto: {
       banco: "Agrario",
       cliente: "",
-      cuenta: "",
+      cuenta,
       periodo,
       saldoAnterior,
       saldoActual: saldoActualPorUltimoMov,
@@ -178,6 +179,14 @@ async function parseExtractoAgrarioDocx(file: File): Promise<ResultadoParseoAgra
     },
     advertencias,
   };
+}
+
+export function numeroAgrario(texto:string){
+  const cabecera=normalizarTexto(texto).split(/RESUMEN DE MOVIMIENTO|DESCRIPCION DE LA TRANSACCION/)[0]
+  const directo=cabecera.match(/(?:NUMERO DE CUENTA|N[°ºO.]?\s*CUENTA|CUENTA (?:DE )?AHORROS?)\s*[:#.-]?\s*(\d[\d -]{6,20}\d)\b/)
+  if(directo)return directo[1].replace(/\D/g,"")
+  const numeros=new Set(cabecera.match(/\b\d{12}\b/g)??[])
+  return numeros.size===1&&cabecera.includes("NUMERO DE CUENTA")?[...numeros][0]:""
 }
 
 function normalizarTexto(texto: string): string {
@@ -285,6 +294,7 @@ async function parseExtractoAgrarioXls(file: File): Promise<ResultadoParseoAgrar
   const filas = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: "", raw: true });
   const advertencias: AdvertenciaParseo[] = [];
 
+  const cuenta=numeroAgrario(filas.slice(0,15).map(f=>f.filter(Boolean).join(" | ")).join("\n"))
   // 1. Fila de títulos de movimientos (DIA / DESCRIPCION / OFICINA / DOCUMENTO / VALOR / SALDO)
   let filaHeader = -1;
   const col = { dia: -1, desc: -1, oficina: -1, valor: -1, saldo: -1 };
@@ -430,7 +440,7 @@ async function parseExtractoAgrarioXls(file: File): Promise<ResultadoParseoAgrar
     extracto: {
       banco: "Agrario",
       cliente: "",
-      cuenta: "",
+      cuenta,
       periodo,
       saldoAnterior,
       saldoActual,

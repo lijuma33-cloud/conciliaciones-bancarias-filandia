@@ -83,23 +83,27 @@ service cloud.firestore {
           return request.resource.data.get("etapa","Elaboración");
         }
         function editable(){
-          return etapaNueva() in ["Elaboración","Revisión"];
+          return etapaNueva()=="Elaboración" && !request.resource.data.get("verificado",false);
+        }
+        function verificar(){
+          return etapaNueva()=="Cerrada" && request.resource.data.get("verificado",false) &&
+            request.resource.data.estado=="CONCILIADA" && request.resource.data.saldoPendiente==0 && esAdmin();
         }
         function pasoValido(){
-          let etapa = resource.data.get("etapa","Elaboración");
-          return (etapa in ["Elaboración","Devuelta"] && editable()) ||
-            (esAdmin() && (
-              (etapa == "Revisión" && etapaNueva() == "Aprobada") ||
-              (etapa == "Aprobada" && etapaNueva() == "Cerrada") ||
-              (etapa in ["Revisión","Aprobada","Cerrada"] && etapaNueva() == "Devuelta" && request.resource.data.nota.size() > 0)
-            ));
+          let bloqueada = resource.data.get("verificado",false) || resource.data.get("etapa","Elaboración") in ["Aprobada","Cerrada"];
+          // Una versión histórica puede tener el sello solo en el detalle.
+          return etapaNueva()=="Devuelta"
+            ? esAdmin() && !request.resource.data.get("verificado",false)
+            : !bloqueada && (editable() || verificar());
         }
         function nuevaVersion(){
           let id = request.resource.data.ultimaId;
           let v = /databases/$(database)/documents/cuentas/$(cuentaId)/conciliaciones/$(periodo)/versiones/$(id);
           let datos = getAfter(v).data;
           return !get(/databases/$(database)/documents/cuentas/$(cuentaId)).data.get("archivada",false) &&
-            !exists(v) && datos.get("ciclo","inicial")==request.resource.data.get("ciclo","inicial") &&
+            !exists(v) && (!datos.get("verificado",false) ||
+              (datos.pendientesLibro.size()==0 && datos.pendientesExtracto.size()==0)) &&
+            datos.get("ciclo","inicial")==request.resource.data.get("ciclo","inicial") &&
             datos.saldoPendiente == request.resource.data.saldoPendiente &&
             datos.saldoLibro == request.resource.data.saldoLibro &&
             datos.saldoExtracto == request.resource.data.saldoExtracto &&
@@ -107,7 +111,7 @@ service cloud.firestore {
             datos.estado == request.resource.data.estado && datos.version == request.resource.data.version &&
             datos.get("etapa","Elaboración") == etapaNueva();
         }
-        allow create: if estaActivo() && editable() && nuevaVersion() &&
+        allow create: if estaActivo() && (editable() || verificar()) && nuevaVersion() &&
           request.resource.data.version == 1 && !request.resource.data.get("archivada",false) &&
           (esAdmin() || !request.resource.data.get("verificado",false));
         function conservaArchivo(){
@@ -123,15 +127,14 @@ service cloud.firestore {
           return exists(copia) && request.resource.data.diff(get(copia).data).affectedKeys().hasOnly(["archivada","conArchivos"]);
         }
         allow update: if (esAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["archivada"]) &&
-          resource.data.get("etapa","Elaboración") in ["Elaboración","Devuelta"]) ||
+          (!request.resource.data.archivada || (!resource.data.get("verificado",false) && resource.data.get("etapa","Elaboración") in ["Elaboración","Devuelta","Revisión"]))) ||
           (estaActivo() && resource.data.get("archivada",false) == false && soloAdminCambiaVerificado() && pasoValido() && nuevaVersion() && request.resource.data.get("archivada",false)==false &&
           request.resource.data.get("ciclo","inicial")==resource.data.get("ciclo","inicial") &&
           request.resource.data.get("conArchivos",false)==resource.data.get("conArchivos",false) &&
           request.resource.data.version == resource.data.get("version",0)+1) ||
           (estaActivo() && conservaArchivo() && (
             (esAdmin() && recuperarArchivo()) ||
-            (request.resource.data.version==1 && etapaNueva()=="Elaboración" &&
-             !request.resource.data.get("verificado",false) && nuevaVersion())
+            (request.resource.data.version==1 && (editable() || verificar()) && nuevaVersion())
           ));
         match /archivos/{ciclo} {
           allow read: if esAdmin();

@@ -1,9 +1,9 @@
-import {collection,doc,getDoc,onSnapshot,runTransaction,addDoc,serverTimestamp,orderBy,query} from "firebase/firestore"
+import {collection,doc,getDoc,onSnapshot,runTransaction,serverTimestamp,orderBy,query} from "firebase/firestore"
 import {db} from "./config"
 import type {ResultadoConciliacion as R} from "../types/domain"
 
 export type Borrador={base:number,r:R,fecha:string,revision:string}
-export type Gestion={fecha:string,responsable:string,nota:string,plazo:string,soporte:string,solucion:string,autor:string,uid:string,k:string}
+export type Gestion={fechaGestion?:string,lote?:string,periodo?:string,ciclo?:string,fecha:string,responsable:string,nota:string,plazo:string,soporte?:string,solucion:string,autor:string,uid:string,k:string}
 const carpeta=(uid:string)=>collection(db,"usuarios",uid,"borradores")
 export const idBorrador=(id:string,p:string,ciclo?:string)=>id+"_"+p+(ciclo&&ciclo!=="inicial"?"_"+ciclo:"")
 const ref=(uid:string,id:string,p:string,ciclo?:string)=>doc(carpeta(uid),idBorrador(id,p,ciclo))
@@ -49,6 +49,13 @@ export function gestiones(mostrar:(mapa:Map<string,Gestion[]>)=>void,error:(e:Er
    mostrar(mapa)
  },error)
 }
-export function registrarGestion(g:Gestion){
- return addDoc(collection(db,"gestiones"),{...g,creada:serverTimestamp()})
+export async function registrarGestiones(claves:string[],datos:Omit<Gestion,"k">){
+ const unicas=[...new Set(claves)]
+ if(!unicas.length||!datos.responsable.trim()||!datos.nota.trim())throw Error("Seleccione partidas e indique responsable y acción.")
+ const lote=crypto.randomUUID()
+ const documentos=unicas.map(k=>({k,ref:doc(collection(db,"gestiones"))}))
+ await runTransaction(db,async tx=>{
+   for(const {ref,k} of documentos)tx.set(ref,{...datos,k,lote,creada:serverTimestamp()})
+ })
+ return unicas.length
 }

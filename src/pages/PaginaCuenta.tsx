@@ -141,17 +141,17 @@ export function PaginaCuenta() {
     if(valor&&(edicion||bloqueado&&valor!==base))return
     guardarResultado(valor)
   }
-  const bloqueado=["Revisión","Aprobada","Cerrada"].includes(base?.etapa||"")
+  const bloqueado=!!base?.verificado||["Aprobada","Cerrada"].includes(base?.etapa||"")
   const visible=(m:Movimiento)=>[m.fecha,m.descripcion,m.detalle,m.valor].join(" ").toLowerCase().includes(filtro.toLowerCase())
   useEffect(()=>{
     if(!edicion && resultado!==recuperado.current && resultado && resultado!==base && resultado.cuentaId===cuentaId && resultado.periodo===periodo&&!bloqueado){
       const trabajo=cola.current
       if(!perfil||!listo||trabajo.clave!==clave)return
-      avisar("Guardando borrador…")
+      avisar("Cambios pendientes de guardar")
       trabajo.pendiente=trabajo.pendiente.then(async()=>{
         trabajo.revision=await guardarBorrador(perfil.uid,{...resultado,ciclo:base?.ciclo},base?.version??0,trabajo.revision)
-        if(trabajo===cola.current)avisar("Borrador guardado · "+new Date().toLocaleTimeString())
-      }).catch(e=>{if(trabajo===cola.current)avisar("No se guardó el borrador. "+String(e))})
+        if(trabajo===cola.current)avisar("Copia automática · "+new Date().toLocaleTimeString())
+      }).catch(e=>{if(trabajo===cola.current)avisar("No se pudo actualizar la copia automática. "+String(e))})
     }
   },[resultado,clave,base,bloqueado,listo])
   useEffect(()=>{
@@ -189,10 +189,10 @@ export function PaginaCuenta() {
       if(perfil)recuperar(perfil.uid,cuentaId,periodoBuscado,r?.ciclo).then(d=>{
         if(!activo)return
         trabajo.revision=d?.revision??null
-        if(d && d.base===(r?.version??0)&&!['Cerrada','Revisión','Aprobada'].includes(r?.etapa||'')){
+        if(d && d.base===(r?.version??0)&&!r?.verificado&&!['Cerrada','Aprobada'].includes(r?.etapa||'')){
           if(!r){
             recuperado.current=d.r;guardarResultado(d.r)
-            avisar("Borrador abierto. Pulse Guardar conciliación para crear la primera versión.")
+            avisar("Copia recuperada. Pulse Guardar conciliación para registrar los cambios.")
           }else setBorrador(d.r)
         }
         else if(d)avisar("Hay un borrador anterior en Gestión. Descárguelo antes de comenzar otro.")
@@ -682,48 +682,37 @@ export function PaginaCuenta() {
     setResultado(revertirCruceAutomatico(resultado, indice));
   }
 
-  function marcarVerificado() {
-    // Solo el administrador puede verificar — el botón ya está oculto
-    // para los demás roles en el JSX, esta comprobación es el respaldo
-    // en el código (la regla de Firestore es el respaldo real, ya que
-    // esto solo protege la UI).
-    if (!resultado || !perfil || perfil.rol !== "administrador") return;
-    setResultado({
-      ...resultado,
-      verificado: !resultado.verificado,
-      verificadoPor: !resultado.verificado ? perfil.nombre : undefined,
-      verificadoEn: !resultado.verificado ? new Date().toISOString() : undefined,
-    });
-  }
-
-  async function guardar(destino?:ResultadoConciliacion['etapa']) {
+  async function guardar(destino?:"Cerrada"|"Devuelta") {
     if (edicion || !resultado || !perfil || !cuenta || borrando || conflicto || guardando || cargandoPeriodo || borrador) return;
     setGuardando(true);
     setError(null);
     try {
       if(resultado.periodo!==periodo||resultado.cuentaId!==cuenta.id)throw Error("Cambió la cuenta o el período")
       const etapa=destino||"Elaboración"
-      if(bloqueado&&(!destino||perfil.rol!=="administrador"))throw Error("Período bloqueado")
-      if(etapa==="Revisión"&&(resultado.estado!=="CONCILIADA"||resultado.saldoPendiente!==0||resultado.pendientesLibro.length+resultado.pendientesExtracto.length))throw Error("Para enviar la versión definitiva debe quedar en cero y sin movimientos pendientes. Puede guardar el avance en Elaboración.")
-      if(["Aprobada","Cerrada"].includes(etapa)&&(resultado.estado!=="CONCILIADA"||Math.abs(resultado.saldoPendiente)>=1||resultado.pendientesLibro.length+resultado.pendientesExtracto.length))throw Error("Revise las diferencias y clasifique los movimientos antes de aprobar.")
-      const nota=etapa==="Devuelta"?prompt("Justifique la devolución o reapertura")?.trim():""
-      if(etapa==="Devuelta"&&!nota)return
-      const registro={...(bloqueado?base!:resultado),ciclo:base?(base.ciclo??"inicial"):crypto.randomUUID(),etapa,nota,responsable:bloqueado?base?.responsable:perfil.nombre,
-        ...(etapa==="Aprobada"?{verificado:true,verificadoPor:perfil.nombre,verificadoEn:new Date().toISOString()}:
-         etapa==="Devuelta"?{verificado:false,verificadoPor:undefined,verificadoEn:undefined}:{})}
+      if(destino&&perfil.rol!=="administrador")throw Error("Solo el administrador puede verificar o reabrir.")
+      if(bloqueado!==(destino==="Devuelta"))throw Error("El período requiere autorización del administrador.")
+      if(destino==="Cerrada"){
+        if(resultado.estado!=="CONCILIADA"||resultado.saldoPendiente!==0||resultado.pendientesLibro.length+resultado.pendientesExtracto.length)
+          throw Error("Para verificar se necesita diferencia cero y ningún movimiento pendiente. Puede guardar el avance.")
+        if(!confirm("¿Guardar y verificar la conciliación de "+cuenta.enlace+" de "+periodo+"? Quedará bloqueada hasta que un administrador autorice la edición."))return
+      }
+      const nota=etapa==="Devuelta"?"Reabierta por "+perfil.nombre:""
+      const registro:ResultadoConciliacion={...(bloqueado?base!:resultado),ciclo:base?(base.ciclo??"inicial"):crypto.randomUUID(),etapa,nota,responsable:bloqueado?base?.responsable:perfil.nombre,
+        ...(etapa==="Cerrada"?{verificado:true,verificadoPor:perfil.nombre,verificadoEn:new Date().toISOString()}:
+         {verificado:false,verificadoPor:undefined,verificadoEn:undefined})}
       const trabajo=cola.current
       await trabajo.pendiente
-      const origen=trabajo.revision&&listo?{uid:perfil.uid,revision:trabajo.revision}:undefined
+      const origen=!bloqueado&&trabajo.revision&&listo?{uid:perfil.uid,revision:trabajo.revision}:undefined
       const nuevaVersion=await guardarNuevaVersionConciliacion(registro,base?.version??0,origen)
       if(trabajo!==cola.current)return
       trabajo.revision=null;recuperado.current=null
       const nuevo={...registro,version:nuevaVersion}
-      setSinHistorico(false);guardarBase(nuevo);guardarResultado(nuevo);setBorrador(null);alertaVersion(false);avisar("Versión guardada · "+new Date().toLocaleTimeString())
+      setSinHistorico(false);guardarBase(nuevo);guardarResultado(nuevo);setBorrador(null);alertaVersion(false);avisar((destino==="Cerrada"?"Verificada y bloqueada":destino==="Devuelta"?"Conciliación reabierta":"Conciliación guardada")+" · "+new Date().toLocaleTimeString())
       historial([])
       const cruceManuales = resultado.crucesManuales ?? [];
       await registrarTrazabilidad({
         uid: perfil.uid,
-        accion: "guardar_conciliacion",
+        accion: destino==="Devuelta"?"reabrir_conciliacion":"guardar_conciliacion",
         cuentaId: cuenta.id,
         periodo,
         detalle: `${etapa}, versión ${nuevaVersion}, estado ${resultado.estado}, ${cruceManuales.length} cruces manuales` +
@@ -732,7 +721,8 @@ export function PaginaCuenta() {
       }).catch(()=>avisar("Versión guardada. No se pudo registrar el evento."));
     } catch (e) {
       // Antes un fallo aquí era silencioso (el botón volvía a la normalidad sin avisar).
-      setError(`No se pudo guardar la conciliación: ${e instanceof Error ? e.message : String(e)}`);
+      if(destino==="Devuelta"&&String(e).includes("permission"))setError("Firebase rechazó la reapertura. Compruebe que las reglas de Firestore estén actualizadas y que su perfil de administrador esté activo.")
+      else setError("No se pudo "+(destino==="Devuelta"?"reabrir":"guardar")+" la conciliación. "+(e instanceof Error?e.message:String(e)))
     } finally {
       setGuardando(false);
     }
@@ -789,8 +779,8 @@ export function PaginaCuenta() {
         {resultado&&!edicion&&!borrador&&!cargandoPeriodo&&<div className="herramientas-cuenta" role="group" aria-label="Acciones de conciliación">
           {!bloqueado&&<button className="guardar-fijo" disabled={ocupada} onClick={()=>guardar()}>{guardando?"Guardando…":"Guardar conciliación"}</button>}
           {!bloqueado&&perfil?.rol==="administrador"?
-            <button disabled={ocupada} className="verificar-cuenta" aria-pressed={!!resultado.verificado} onClick={marcarVerificado}>
-              {resultado.verificado?"✓ Verificado":"Marcar como verificado"}
+            <button disabled={ocupada} className="verificar-cuenta" onClick={()=>guardar("Cerrada")}>
+              Verificar y bloquear
             </button>:resultado.verificado&&<span>✓ Verificado por {resultado.verificadoPor}</span>}
           <button onClick={()=>setMostrarVistaPrevia(true)}>Vista previa / imprimir</button>
           <button className="exportar-cuenta" onClick={()=>exportarConciliacionXlsx(cuenta,resultado,firmantes)}>Exportar XLSX</button>
@@ -814,15 +804,13 @@ export function PaginaCuenta() {
         </div>}
         {edicion&&<strong>Edición de cruce · confirme o cancele abajo</strong>}
       </div>
-      <div className="barraControl no-imprimir">{periodo} · {base?.etapa||"Elaboración"} · {desglose&&desglose.heredada!=null&&<>Heredada {fmtCOP(desglose.heredada)} · Mes proyectado {fmtCOP(desglose.mes!)} · </>}Diferencia actual {fmtCOP(resultado?.saldoPendiente??0)} · {conflicto?"Revise el historial antes de continuar.":mensaje}
+      <div className="barraControl no-imprimir">{periodo} · {bloqueado?"Verificada / bloqueada":"Editable"} · {desglose&&desglose.heredada!=null&&<>Heredada {fmtCOP(desglose.heredada)} · Mes proyectado {fmtCOP(desglose.mes!)} · </>}Diferencia actual {fmtCOP(resultado?.saldoPendiente??0)} · {conflicto?"Revise el historial antes de continuar.":mensaje}
       {base?.nota&&<p>{base.nota}</p>}
       {borrador&&!bloqueado&&<button onClick={()=>{setResultado(borrador);setBorrador(null);avisar('Borrador recuperado')}}>Recuperar borrador</button>}
       {borrador&&!bloqueado&&<button onClick={()=>{if(confirm("¿Continuar con la versión guardada? El próximo cambio reemplazará su borrador."))setBorrador(null)}}>Continuar sin recuperar</button>}
       {resultado&&!edicion&&!borrador&&!cargandoPeriodo&&<>
-      {!bloqueado&&<button disabled={ocupada} className="enviar-cuenta" onClick={()=>guardar("Revisión")}>Guardar definitiva y enviar a revisión</button>}
-      {perfil?.rol==="administrador"&&bloqueado&&<>
-      {base?.etapa!=="Cerrada"&&<button disabled={guardando||conflicto} onClick={()=>guardar(base?.etapa==="Revisión"?"Aprobada":"Cerrada")}>{base?.etapa==="Revisión"?"Aprobar y verificar":"Cerrar"}</button>}
-      <button disabled={guardando} onClick={()=>guardar("Devuelta")}>{base?.etapa==="Cerrada"?"Reabrir":"Devolver"}</button></>}
+      {bloqueado&&<strong>Edición bloqueada</strong>}
+      {perfil?.rol==="administrador"&&bloqueado&&<button disabled={ocupada} onClick={()=>guardar("Devuelta")}>Reabrir</button>}
       <button onClick={async()=>historial(hist.length?[]:await versiones(cuenta.id,periodo))}>Comparar versiones</button>
       </>}</div>
       {error&&<p role="alert" className="error">{error}</p>}

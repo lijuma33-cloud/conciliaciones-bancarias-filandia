@@ -9,13 +9,15 @@ export function comparar(a:Movimiento,b:Movimiento){
 export function validar(c:Cuenta,p:string,l:LibroNormalizado,e:ExtractoNormalizado|null,prev:ResultadoConciliacion|null){
  const avisos:string[]=[]
  const num=(x:string)=>x.replace(/\D/g,"").replace(/^0+/,"")
+ if(l.cuentaLibro&&e?.cuenta&&num(l.cuentaLibro).length>5&&num(e.cuenta).length>5&&num(l.cuentaLibro)!==num(e.cuenta))throw Error("El libro y el extracto tienen números de cuenta distintos.")
+ if(l.cuentaLibro&&c.numeroCuenta&&num(l.cuentaLibro).length>5&&num(c.numeroCuenta).length>5&&num(c.numeroCuenta)!==num(l.cuentaLibro))throw Error("El libro corresponde a otra cuenta.")
  if(e){
  const mes=new Date(p+"-15").toLocaleString("es-CO",{month:"long",year:"numeric"}).replace(" de "," ")
  if(e.banco!==c.banco || (e.periodo && e.periodo!==p && e.periodo.toLowerCase()!==mes)) throw Error("Banco o período incorrecto")
  if(e.cuenta && c.numeroCuenta && num(e.cuenta)!==num(c.numeroCuenta)){
    const corto=c.numeroCuenta.replace(/\D/g,"")
    const numero=e.cuenta.replace(/\D/g,"")
-   const previo=c.banco==="Bancolombia"&&corto.length===4&&numero.slice(-5,-1)===corto
+   const previo=(c.banco==="Bancolombia"||c.banco==="Agrario")&&corto.length===4&&numero.slice(-5,-1)===corto
    if(!previo&&(![4,5].includes(corto.length)||!numero.endsWith(corto)))throw Error("Número de cuenta diferente")
    avisos.push("Solo coincide la terminación. Confirme el número completo del extracto.")
  }

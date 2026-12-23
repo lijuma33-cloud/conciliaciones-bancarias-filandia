@@ -14,7 +14,7 @@ const d=await import("data:text/javascript;base64,"+Buffer.from(result.outputFil
 const id="demo-0",p=(await d.historicoDeCuenta(id))[0].periodo
 const r=await d.obtenerUltimaConciliacion(id,p)
 test("Dos guardados concurrentes conservan la versión inicial y un solo sucesor",async()=>{
-const ambos=await Promise.allSettled([1,2].map(()=>d.guardarNuevaVersionConciliacion({...r,etapa:"Revisión"},1)))
+const ambos=await Promise.allSettled([1,2].map(()=>d.guardarNuevaVersionConciliacion({...r,etapa:"Elaboración"},1)))
 assert.equal(ambos.filter(x=>x.status==="fulfilled").length,1)
 assert.deepEqual((await d.versiones(id,p)).map(x=>x.version),[2,1])
 })
@@ -33,11 +33,17 @@ await (await d.papelera())[0].restaurar()
 assert.equal((await d.obtenerCuenta(id)).id,id)
 assert.equal((await d.versiones(id,p)).length,2)
 })
-test("Cierre y reapertura con motivo",async()=>{
-await d.guardarNuevaVersionConciliacion({...r,etapa:"Aprobada"},2)
-await d.guardarNuevaVersionConciliacion({...r,etapa:"Cerrada"},3)
-await assert.rejects(d.guardarNuevaVersionConciliacion({...r,etapa:"Devuelta"},4))
-await d.guardarNuevaVersionConciliacion({...r,etapa:"Devuelta",nota:"Revisión del soporte"},4)
+test("Reabrir sin justificación conserva los importes y el historial",async()=>{
+await d.guardarNuevaVersionConciliacion({...r,etapa:"Elaboración"},2)
+await assert.rejects(d.guardarNuevaVersionConciliacion({...r,etapa:"Cerrada",verificado:true,saldoPendiente:0.01},3))
+await d.guardarNuevaVersionConciliacion({...r,etapa:"Cerrada",verificado:true},3)
+await assert.rejects(d.guardarNuevaVersionConciliacion({...r,etapa:"Elaboración"},4))
+await assert.rejects(d.borrarConciliacion(id,p))
+await d.guardarNuevaVersionConciliacion({...r,etapa:"Devuelta",saldoLibro:1},4)
+const abierta=await d.obtenerUltimaConciliacion(id,p)
+assert.equal(abierta.saldoLibro,r.saldoLibro)
+assert.equal(abierta.verificado,false)
+assert.equal((await d.versiones(id,p))[1].verificado,true)
 assert.equal((await d.versiones(id,p)).length,5)
 })
 
@@ -109,4 +115,37 @@ test("Carga masiva con diferencia, ajuste, papelera, nueva carga y recuperación
  assert.deepEqual((await d.versiones(id,periodo)).map(v=>v.version),[2,1])
  assert.equal((await d.obtenerUltimaConciliacion(id,periodo)).saldoPendiente,0)
  assert.ok((await d.papelera()).some(x=>x.nombre.includes(periodo)&&x.nombre.includes("v1")))
+})
+
+test("La gestión conjunta comparte fecha y plazo, conserva la individual y omite partidas ajenas",async()=>{
+ const g={fechaGestion:"2026-11-18",fecha:"18/11/2026",nota:"Solicitud",responsable:"Equipo",periodo:"2026-11",ciclo:"inicial",solucion:"",plazo:"2026-11-23",soporte:"",uid:"a",autor:"Prueba"}
+ const leer=()=>new Promise(resolve=>{const cancelar=d.gestiones(m=>{cancelar();resolve(m)},()=>{})})
+ await d.registrarGestiones(["uno"],g)
+ assert.equal(await d.registrarGestiones(["uno","dos","dos"],{...g,nota:"Recordatorio"}),2)
+ const mapa=await leer()
+ assert.equal(mapa.get("uno").length,2)
+ assert.equal(mapa.get("dos").length,1)
+ assert.equal(mapa.get("uno")[0].lote,mapa.get("dos")[0].lote)
+ assert.equal(mapa.get("dos")[0].fechaGestion,g.fechaGestion)
+ assert.equal(mapa.get("uno")[0].plazo,g.plazo)
+ assert.equal(mapa.get("uno")[1].nota,"Solicitud")
+ await assert.rejects(d.registrarGestiones(["tres"],{...g,nota:" "}))
+ assert.equal((await leer()).has("tres"),false)
+})
+
+test("Reabre una migración verificada solo en el detalle sin perder la versión cero",async()=>{
+ const periodo="2031-12",ruta="cuentas/"+id+"/conciliaciones/"+periodo
+ const [key,valor]=[...data.entries()].find(([,v])=>v.includes("cuentas/"))
+ const docs=JSON.parse(valor)
+ docs[ruta]={estado:r.estado,version:0,saldoLibro:r.saldoLibro,saldoExtracto:r.saldoExtracto,saldoPendiente:r.saldoPendiente}
+ docs[ruta+"/versiones/0"]={...r,periodo,version:0,verificado:true,verificadoPor:"Administrador"}
+ data.set(key,JSON.stringify(docs))
+ const antigua=await d.obtenerUltimaConciliacion(id,periodo)
+ assert.equal(antigua.verificado,true)
+ await d.guardarNuevaVersionConciliacion({...antigua,etapa:"Devuelta",verificado:false},0)
+ const lista=await d.versiones(id,periodo)
+ assert.deepEqual(lista.map(x=>x.version),[1,0])
+ assert.equal(lista[0].verificado,false)
+ assert.equal(lista[0].verificadoPor,undefined)
+ assert.equal(lista[1].verificado,true)
 })

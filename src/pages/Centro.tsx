@@ -1,11 +1,11 @@
-import {gestiones,registrarGestion,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
+import {gestiones,registrarGestiones,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
 import {useSearchParams} from "react-router-dom"
 import {useState,useEffect} from "react"
 import {Link} from "react-router-dom"
 import * as XLSX from "xlsx"
 import {registrarTrazabilidad,listarCuentas,obtenerUltimaConciliacion,periodoAnterior,papelera,historicoDeCuenta} from "../firebase/datos"
 import {useAuth} from "../firebase/AuthContext"
-import {agruparCuentas,pendientesGestion,ultimoPeriodo} from "../engine/antiguedad"
+import {gestionVencida,gestionVigente,cuentasGestionadas,agruparCuentas,pendientesGestion,ultimoPeriodo} from "../engine/antiguedad"
 import {PreviaGestion} from "../components/PreviaGestion"
 import {Fragment} from "react"
 import {fmtCOP as cop} from "../utils/normalizacion"
@@ -17,20 +17,35 @@ const inicial=new Date(hoy.getFullYear(),hoy.getMonth()-1,15).toISOString().slic
 const url=(id:string,p:string)=>"/cuentas/"+id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)
 const suma=(ns:number[])=>ns.reduce((a,b)=>a+b,0)
 const leer=(k:string)=>JSON.parse(localStorage.getItem(k)||"[]")
-function Seguimiento({k,lista}:{k:string,lista:Gestion[]}){
- const ultimo=lista[0],{perfil}=useAuth()
+const fechaHoy=()=>new Date().toLocaleDateString("sv-SE",{timeZone:"America/Bogota"})
+function FormularioGestion({claves,periodo,ciclo,ultimo,fin}:{claves:string[],periodo:string,ciclo?:string,ultimo?:Gestion,fin?:(cantidad:number)=>void}){
+ const {perfil}=useAuth()
  const [ocupado,guardar]=useState(false)
- return <details><summary>{ultimo?.responsable||"Gestionar"} · {ultimo?.solucion||ultimo?.plazo}</summary>
- <form onSubmit={async e=>{e.preventDefault();const form=e.currentTarget
- const g=Object.fromEntries(new FormData(form)) as Record<string,string>
- guardar(true)
- try{await registrarGestion({responsable:g.responsable,nota:g.nota,plazo:g.plazo,solucion:g.solucion,soporte:g.soporte,k,uid:perfil!.uid,autor:perfil!.nombre,fecha:new Date().toLocaleString("es-CO")});(form.elements.namedItem("nota") as HTMLInputElement).value=""}
- catch(e){alert("No se pudo registrar la gestión. "+String(e))}finally{guardar(false)}}}>
- <input name="responsable" required placeholder="Responsable" defaultValue={ultimo?.responsable}/>
- <input name="nota" required placeholder="Observaciones"/><input name="soporte" type="url" placeholder="Enlace al soporte"/>
- <label>Compromiso<input type="date" name="plazo" defaultValue={ultimo?.plazo}/></label>
- <label>Solución<input type="date" name="solucion"/></label><button disabled={ocupado}>Registrar gestión</button></form>
- {lista.map((g,i)=><p key={i}>{g.fecha} · {g.autor} · {g.responsable} · {g.nota} · {g.plazo} {g.solucion} {g.soporte?.startsWith("https://")&&<a href={g.soporte} target="_blank" rel="noreferrer">Soporte</a>}</p>)}</details>
+ const [aviso,informar]=useState("")
+ return <form className={fin?"gestion-conjunta":""} onSubmit={async e=>{
+   e.preventDefault()
+   if(ocupado||!perfil||!claves.length)return
+   const form=e.currentTarget
+   const g=Object.fromEntries(new FormData(form)) as Record<string,string>
+   if(fin&&!confirm("¿Registrar esta gestión en "+claves.length+" partidas de "+periodo+"?"+(g.solucion?" Se ocultarán como solucionadas.":"")+" Se conservará el historial anterior."))return
+   guardar(true);informar("")
+   try{
+     const cantidad=await registrarGestiones(claves,{periodo,ciclo:ciclo??"inicial",responsable:g.responsable.trim(),nota:g.nota.trim(),plazo:g.plazo,solucion:g.solucion,uid:perfil.uid,autor:perfil.nombre,fechaGestion:fechaHoy(),fecha:new Date().toLocaleString("es-CO")})
+     form.reset();informar("Gestión registrada.");fin?.(cantidad)
+   }catch(e){informar("No se pudo registrar la gestión. "+String(e))}finally{guardar(false)}
+ }}>
+ <label>Responsable<input name="responsable" required defaultValue={ultimo?.responsable}/></label>
+ <label>Acción<input name="nota" required/></label>
+ <label>Fecha de compromiso<input type="date" name="plazo" defaultValue={ultimo?.plazo}/></label>
+ <label>Fecha de solución<input type="date" max={fechaHoy()} name="solucion"/></label>
+ <button disabled={ocupado||!claves.length}>{ocupado?"Registrando…":fin?"Aplicar a "+claves.length+" partida(s)":"Registrar gestión"}</button>
+ {aviso&&<span role="status">{aviso}</span>}</form>
+}
+function Seguimiento({k,lista,periodo,ciclo}:{k:string,lista:Gestion[],periodo:string,ciclo?:string}){
+ const ultimo=gestionVigente(lista,periodo,ciclo)
+ return <details><summary>{ultimo?.responsable||"Gestionar"} {ultimo?.plazo&&" · "+ultimo.plazo}</summary>
+ <FormularioGestion claves={[k]} periodo={periodo} ciclo={ciclo} ultimo={ultimo}/>
+ {lista.map((g,i)=><p key={i}>{g.periodo||"Histórico"} · {g.fechaGestion||g.fecha} · {g.autor} · {g.responsable} · {g.nota} · {g.plazo} {g.solucion}</p>)}</details>
 }
 export function Centro(){
  const {perfil}=useAuth(),uid=perfil!.uid
@@ -49,6 +64,13 @@ export function Centro(){
  const [pap,recuperar]=useState<Awaited<ReturnType<typeof papelera>>>([])
  const [limites,ajustar]=useState<number[]>(()=>leer("rangos:"+uid).length?leer("rangos:"+uid):[30,60,90])
  const [abierta,abrir]=useState("")
+ const [marcadas,marcar]=useState(new Set<string>())
+ const [soloVencidas,verVencidas]=useState(false)
+ const [mensaje,avisar]=useState("")
+ const [dia,actualizarDia]=useState(fechaHoy)
+ useEffect(()=>{const timer=setInterval(()=>actualizarDia(fechaHoy()),60000);return ()=>clearInterval(timer)},[])
+ useEffect(()=>{marcar(new Set());avisar("")},[abierta,tab,p,soloVencidas,q,n])
+ useEffect(()=>verVencidas(false),[tab,p])
  const [previa,imprimir]=useState<{c:Cuenta,r:R}|null>(null)
  useEffect(()=>{abrir("");imprimir(null)},[tab,p,n])
  const refrescar=()=>cambio(x=>x+1)
@@ -75,15 +97,17 @@ export function Centro(){
  const partidas=filas.flatMap(({c,ultima})=>!ultima?[]:pendientesGestion(ultima).map(a=>{
  const dias=a.fecha&&/^\d{4}-\d\d-\d\d$/.test(a.fecha)?Math.floor((Date.now()-Date.parse(a.fecha+"T00:00:00"))/86400000):NaN
  const k=JSON.stringify([c.id,a.id.replace(/^(prev-arr-)+/,""),a.fecha,a.tipo,a.valorAbsoluto,a.descripcion])
- const g:Gestion|undefined=mapa.get(k)?.[0]
+ const g=gestionVigente(mapa.get(k)??[],ultima.periodo,ultima.ciclo)
  const nivel=isNaN(dias)||dias<0?"Sin fecha válida":dias>limites[2]?"Crítica":dias>limites[1]?"Prioritaria":dias>limites[0]?"Seguimiento":"Reciente"
- return {c,r:ultima,a,dias,k,nivel,g,vencida:!!g?.plazo&&!g.solucion&&g.plazo<new Date().toLocaleDateString("sv-SE")}
- })).sort((a,b)=>(b.dias||0)-(a.dias||0))
+ return {c,r:ultima,a,dias,k,nivel,g,vencida:gestionVencida(g,dia)}
+ })).filter(x=>!x.g?.solucion).sort((a,b)=>(b.dias||0)-(a.dias||0))
  const cerradas=filas.filter(x=>x.r?.estado==="CONCILIADA").length
- const alertas=filas.filter(x=>!x.r||x.r.estado!=="CONCILIADA"||["Revisión","Devuelta"].includes(x.r.etapa||"")||x.r.pendientesExtracto.length+x.r.pendientesLibro.length>0)
+ const alertas=filas.filter(x=>!x.r||x.r.estado!=="CONCILIADA"||x.r.etapa==="Devuelta"||x.r.pendientesExtracto.length+x.r.pendientesLibro.length>0)
+ const gestionadas=cuentasGestionadas(partidas)
  const criticas=partidas.filter(x=>x.nivel==="Crítica"||x.vencida)
  const consulta=q.toLowerCase().trim()
- const grupos=agruparCuentas((tab==="Alertas"?criticas:partidas).filter(x=>[x.c.banco,x.c.numeroCuenta,x.c.enlace,x.a.tipo,x.a.descripcion,x.nivel,x.g?.responsable].join(" ").toLowerCase().includes(consulta)),limites)
+ const vencidas=criticas.filter(x=>x.vencida)
+ const grupos=agruparCuentas((tab==="Alertas"?(soloVencidas?vencidas:criticas):partidas).filter(x=>[x.c.banco,x.c.numeroCuenta,x.c.enlace,x.a.tipo,x.a.descripcion,x.nivel,x.g?.responsable].join(" ").toLowerCase().includes(consulta)),limites)
  const intereses=suma(filas.map(x=>x.r?.interesesMes??x.r?.intereses??0))
  const auto=suma(filas.map(x=>x.r?.cruzados.length||0)),manual=suma(filas.map(x=>x.r?.crucesManuales?.length||0))
  const resumen=filas.map(({c,r})=>({Cuenta:c.enlace,Banco:c.banco,Periodo:p,Estado:r?.estado||"Sin conciliar",Etapa:r?.etapa||"—",Responsable:r?.responsable||"—",Saldo:r?.saldoExtracto,Libro:r?.saldoLibro,Diferencia:r?.saldoPendiente,Intereses:r?.interesesMes??r?.intereses}))
@@ -134,22 +158,26 @@ export function Centro(){
  <input placeholder="Cuenta, banco, etapa o responsable" value={q} onChange={e=>buscar(e.target.value)}/>
  <table><thead><tr><th>Cuenta</th><th>Estado</th><th>Etapa</th><th>Responsable</th><th>Diferencia</th></tr></thead><tbody>
  {resumen.map((x,i)=>(q==="pendiente"?x.Estado!=="CONCILIADA":JSON.stringify(x).toLowerCase().includes(q.toLowerCase()))&&<tr key={i}><td><Link to={url(filas[i].c.id,p)}>{x.Cuenta}</Link></td><td>{x.Estado}</td><td>{x.Etapa}</td><td>{x.Responsable}</td><td>{x.Diferencia!=null?cop(x.Diferencia):"—"}</td></tr>)}</tbody></table></>}
- {tab==="Alertas"&&<><h2>Requieren atención</h2>{alertas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?.estado||"Sin registro"} · {r?.etapa}</p>)}</>}
+ {tab==="Alertas"&&!soloVencidas&&<><h2>Requieren atención</h2>{alertas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?.estado||"Sin registro"} · {r?.etapa}</p>)}</>}
  {["Partidas","Alertas"].includes(tab)&&<>
  <h2>Antigüedad al día de hoy</h2>
+ {tab==="Alertas"&&<button className="filtro-vencidas" aria-pressed={soloVencidas} onClick={()=>{verVencidas(!soloVencidas);abrir("")}}>{soloVencidas?"Ver todas las alertas":"Solo vencidas"} ({vencidas.length})</button>}
+ {mensaje&&<p role="status">{mensaje}</p>}
  <button onClick={()=>{const a=prompt("Límites de días separados por coma",limites.join(","))?.split(",").map(Number);if(a&&a.length===3&&a.every((v,i)=>Number.isInteger(v)&&v>(a[i-1]||0))){ajustar(a);localStorage.setItem("rangos:"+uid,JSON.stringify(a))}}}>Rangos · {limites.join(" / ")} días</button>
  <input aria-label="Buscar en pendientes" placeholder="Banco, cuenta, tipo o concepto" value={q} onChange={e=>{buscar(e.target.value);abrir("")}}/>
- <p>Última conciliación guardada por cuenta hasta {p}. Los rendimientos se consultan por separado. Selecciona una cuenta para revisar sus partidas.</p>
+ <p>Última conciliación guardada por cuenta hasta {p}. El visto verde indica que todas las partidas tienen gestión. Las solucionadas se ocultan hasta la siguiente conciliación. Los rendimientos se consultan por separado. Selecciona una cuenta para revisar sus partidas.</p>
  {!cargando&&!error&&!grupos.length&&<p role="status">{consulta?"Sin coincidencias.":"No hay partidas pendientes en esta vista."}</p>}
  {grupos.length>0&&<div className="tabla-antiguedad"><table>
  <thead><tr><th>Banco / cuenta</th><th>Último mes</th><th>0–{limites[0]} días</th><th>{limites[0]+1}–{limites[1]}</th><th>{limites[1]+1}–{limites[2]}</th><th>Más de {limites[2]}</th><th>Sin fecha</th><th>Partidas</th><th>Valor bruto</th></tr></thead>
  <tbody>{grupos.map(({c,detalle,rangos,total},i)=>{
  const r=detalle[0].r
  const ver=abierta===c.id
+ const atrasos=detalle.filter(x=>x.vencida).length
+ const elegidas=ver?detalle.filter(x=>marcadas.has(x.k)).map(x=>x.k):[]
  return <Fragment key={c.id}>
  {(i===0||grupos[i-1].c.banco!==c.banco)&&<tr className="nombre-banco"><th colSpan={9}>{c.banco}</th></tr>}
- <tr className="cuenta-antigua" onClick={()=>abrir(ver?"":c.id)}>
- <td><button type="button" aria-expanded={ver}>{ver?"▾":"▸"} {c.enlace}</button></td>
+ <tr className={"cuenta-antigua"+(gestionadas.has(c.id)?" gestionada":"")} onClick={()=>abrir(ver?"":c.id)}>
+ <td><button type="button" aria-expanded={ver}>{ver?"▾":"▸"} {c.enlace}</button>{gestionadas.has(c.id)&&<span className="sello-gestion">✓ Gestionada</span>}{atrasos>0&&<span className="gestion-vencida">{atrasos} vencida(s)</span>}</td>
  <td>{r.periodo}</td>{rangos.map((n,j)=><td key={j} className={j===3&&n?"rango-critico":""}>{n||"—"}</td>)}
  <td><strong>{detalle.length}</strong></td><td>{cop(total/100)}</td></tr>
  {ver&&<tr><td colSpan={9}>
@@ -157,8 +185,15 @@ export function Centro(){
  <div className="acciones-antiguedad"><strong>{c.banco} · {c.numeroCuenta||c.enlace}</strong>
  <button onClick={()=>imprimir({c,r})}>Vista previa de la conciliación · {r.periodo}</button>
  <Link to={url(c.id,r.periodo)}>Abrir conciliación</Link></div>
- <table><thead><tr><th>Origen</th><th>Tipo</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
- {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k}><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida?" · Vencida":""}</td><td><Seguimiento k={k} lista={mapa.get(k)||[]}/></td></tr>)}
+ <div className="grupo-gestion">
+ <label><input type="checkbox" checked={elegidas.length===detalle.length} ref={el=>{if(el)el.indeterminate=elegidas.length>0&&elegidas.length<detalle.length}} onChange={e=>marcar(new Set(e.target.checked?detalle.map(x=>x.k):[]))}/> Seleccionar todas las visibles</label>
+ <strong>{elegidas.length} de {detalle.length} seleccionadas</strong>
+ {elegidas.length>0&&<><button onClick={()=>marcar(new Set())}>Limpiar selección</button>
+ <p>Se agregará la misma gestión a las partidas marcadas. Deja la solución en blanco si siguen pendientes.</p>
+ <FormularioGestion claves={elegidas} periodo={r.periodo} ciclo={r.ciclo} fin={cantidad=>{marcar(new Set());avisar("Gestión registrada en "+cantidad+" partida(s) de "+c.enlace)}}/></>}
+ </div>
+ <table><thead><tr><th>Elegir</th><th>Origen</th><th>Tipo</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
+ {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k} className={marcadas.has(k)?"marcada-gestion":""}><td><input type="checkbox" aria-label={"Seleccionar "+a.tipo+" "+a.descripcion+" "+cop(a.valorAbsoluto)} checked={marcadas.has(k)} onChange={()=>marcar(prev=>{const copia=new Set(prev);if(copia.has(k))copia.delete(k);else copia.add(k);return copia})}/></td><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida&&<span className="gestion-vencida">Vencida</span>}</td><td><Seguimiento k={k} periodo={r.periodo} ciclo={r.ciclo} lista={mapa.get(k)||[]}/></td></tr>)}
  </tbody></table>
  <button onClick={()=>abrir("")}>Cerrar detalle</button>
  </div></td></tr>}

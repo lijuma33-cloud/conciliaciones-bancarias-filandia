@@ -238,3 +238,18 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
  .previa-gestion[open],.previa-gestion .vista-previa-hoja,.previa-gestion .formato-impresion{position:static!important;overflow:visible;width:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:white}
  .previa-gestion::backdrop{background:none}
 }
+
+.centro .tabla-antiguedad .cuenta-antigua.gestionada td{background:#e5f7ed}
+.sello-gestion{display:inline-block;font-size:.78rem;background:#0c7048;color:white;border-radius:14px;padding:4px 9px;margin-left:5px;font-weight:600}
+
+.grupo-gestion{padding:12px;background:white;border:1px solid #cadced;border-radius:10px;margin:12px 0;display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px}
+.grupo-gestion label{font-size:.86rem;color:#14385d}
+.grupo-gestion strong{color:#16558c;font-size:.85rem}
+.grupo-gestion p{flex-basis:100%;margin:0}
+.centro .grupo-gestion form.gestion-conjunta{width:100%;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end;gap:10px;padding:0}
+.centro .grupo-gestion .gestion-conjunta label{display:grid;gap:5px;min-width:0}
+.centro .grupo-gestion .gestion-conjunta input{width:100%;min-width:0}
+.detalle-antiguedad input[type=checkbox]{width:18px;height:18px;accent-color:#135b99;vertical-align:middle;cursor:pointer}
+.centro .marcada-gestion td{background:#e3f1ff}
+.gestion-vencida,.centro .filtro-vencidas{display:inline-block;color:#9d271b;background:#ffede9;border:1px solid #f8c7c1;border-radius:14px;padding:4px 9px;margin:3px 6px;font-size:.8rem;font-weight:700}
+.centro .filtro-vencidas[aria-pressed=true]{color:white;background:#9d271b}

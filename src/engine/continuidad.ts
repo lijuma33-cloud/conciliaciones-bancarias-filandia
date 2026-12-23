@@ -50,7 +50,7 @@ export function efectoCambio(p:P,n:P|null){
   return (valor(n)-valor(p))/100
 }
 export function regularizar(r:R,id:string,n:P|null,motivo:string,perfil:{uid:string,nombre:string,rol:string}){
-  if(perfil.rol!=="administrador"||!motivo.trim()||["Revisión","Aprobada","Cerrada"].includes(r.etapa||""))throw Error("Se necesita un administrador, una conciliación editable y un motivo.")
+  if(perfil.rol!=="administrador"||!motivo.trim()||r.verificado||["Aprobada","Cerrada"].includes(r.etapa||""))throw Error("Se necesita un administrador, una conciliación editable y un motivo.")
   const p=r.partidasConciliatorias.find(x=>x.id===id)
   if(!p||p.matched||!id.startsWith("prev-")||r.sugerencias?.some(s=>s.partidaIds.includes(id)))throw Error("Primero resuelva el cruce o la sugerencia de esta partida.")
   if(n&&(n.id!==id||!n.descripcion.trim()||!Number.isSafeInteger(centavos(n.valorAbsoluto))||centavos(n.valorAbsoluto)<=0||n.matched))throw Error("Revise la partida y su valor.")

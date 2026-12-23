@@ -88,7 +88,7 @@ export async function guardarNuevaVersionConciliacion(
     const reinicio=antes?.archivada===true
     if((reinicio?0:antes?.version??base)!==base||base>0&&(resultado.ciclo??"inicial")!==(antes?.ciclo??"inicial"))
       throw Error("El período cambió. Revise la última versión antes de guardar.")
-    const ciclo=base===0?(resultado.ciclo??crypto.randomUUID()):(antes?.ciclo??"inicial")
+    const ciclo=!antes||reinicio?(resultado.ciclo??crypto.randomUUID()):(antes?.ciclo??"inicial")
     if(reinicio&&ciclo===(antes.ciclo??"inicial"))throw Error("La nueva carga necesita un historial independiente.")
     // La promoción a versión y el retiro del borrador son una sola operación.
     if(borrador){
@@ -99,12 +99,17 @@ export async function guardarNuevaVersionConciliacion(
       tx.delete(d)
     }
     const version=base+1
-    const {estado,saldoPendiente,saldoLibro,saldoExtracto,verificado=false,etapa="Elaboración",nota=""}=resultado
-    if(antes?.etapa==="Cerrada" && (etapa!=="Devuelta"||!nota.trim())) throw Error("Se requiere reapertura justificada")
+    const {estado,saldoPendiente,verificado=false,etapa="Elaboración",nota=""}=resultado
+    if(verificado&&(etapa!=="Cerrada"||estado!=="CONCILIADA"||saldoPendiente!==0||resultado.pendientesLibro.length+resultado.pendientesExtracto.length))
+      throw Error("Solo se puede verificar una conciliación en cero y sin pendientes.")
+    const cerrada=antes?.verificado||ultima?.verificado||["Cerrada","Aprobada"].includes(antes?.etapa)||["Cerrada","Aprobada"].includes(ultima?.etapa??"")
+    if(!reinicio&&cerrada&&(etapa!=="Devuelta"||verificado))throw Error("La conciliación está bloqueada. Un administrador debe reabrirla.")
+    if(etapa==="Devuelta"&&(!cerrada||reinicio||!ultima))throw Error("La conciliación ya no está bloqueada.")
+    const contenido=etapa==="Devuelta"?{...ultima,etapa,nota,verificado:false,verificadoPor:undefined,verificadoEn:undefined}:resultado
     const v=doc(collection(ref,"versiones"))
     if(reinicio)tx.set(doc(ref,"archivos",antes.ciclo??"inicial"),antes)
-    tx.set(v,{...resultado,ciclo,version,guardadoEn:serverTimestamp()})
-    tx.set(ref,{ciclo,archivada:false,conArchivos:reinicio||antes?.conArchivos===true,estado,version,saldoPendiente,saldoLibro,saldoExtracto,verificado,etapa,nota,actualizadoEn:serverTimestamp(),ultimaId:v.id},{merge:!reinicio})
+    tx.set(v,{...contenido,ciclo,version,guardadoEn:serverTimestamp()})
+    tx.set(ref,{ciclo,archivada:false,conArchivos:reinicio||antes?.conArchivos===true,estado:contenido.estado,version,saldoPendiente:contenido.saldoPendiente,saldoLibro:contenido.saldoLibro,saldoExtracto:contenido.saldoExtracto,verificado,etapa,nota,actualizadoEn:serverTimestamp(),ultimaId:v.id},{merge:!reinicio})
     return version
   });
 }
@@ -154,6 +159,7 @@ export async function borrarConciliacion(id:string,p:string,base?:ResultadoConci
  const ref=doc(db,"cuentas",id,"conciliaciones",p)
  await runTransaction(db,async tx=>{
    const actual=(await tx.get(ref)).data()
+   if(actual?.verificado||["Cerrada","Aprobada"].includes(actual?.etapa))throw Error("Reabra la conciliación antes de archivarla.")
    if(!actual||actual.archivada||base&&(base.version!==actual.version||(base.ciclo??"inicial")!==(actual.ciclo??"inicial")))
      throw Error("La conciliación cambió. Revise la versión actual antes de eliminarla.")
    if(uid&&revision){

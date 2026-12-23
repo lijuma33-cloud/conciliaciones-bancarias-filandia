@@ -30,11 +30,11 @@ export function Lote({cuentas,p,uid,refrescar,cargando}:{cargando:boolean,cuenta
  const cols=row.map(v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toUpperCase())
  return cols.includes("DIA")&&cols.includes("SALDO")&&cols.includes("VALOR")
  })
- if(esAgrario||(/agrario/i.test(file.name)&&filasExcel.some(row=>row.some(v=>String(v).trim().toUpperCase()==="SALDO ACTUAL"))&&!filasExcel.some(row=>row.some(v=>String(v).trim().toUpperCase()==="DESDE")))){const a=await parseExtractoAgrario(file);f.e=a.extracto;f.aviso=a.advertencias.map(x=>x.mensaje).join(" ")}
+ if(esAgrario||filasExcel.some(row=>row.some(v=>/BANCO AGRARIO|^TOTAL ABONOS$/i.test(String(v).trim())))&&filasExcel.some(row=>row.some(v=>String(v).trim().toUpperCase()==="SALDO ACTUAL"))&&!filasExcel.some(row=>row.some(v=>String(v).trim().toUpperCase()==="DESDE"))){const a=await parseExtractoAgrario(file);f.e=a.extracto;f.aviso=a.advertencias.map(x=>x.mensaje).join(" ")}
  else if(filasExcel.some(row=>row.some(v=>String(v).trim().toUpperCase()==="DESDE")))f.e=parseExtractoBancolombia(wb)
  else f.l=parseLibroSigam(wb)
  }
- const asignacion=identificarCuenta(file.name,cuentas,f.e)
+ const asignacion=identificarCuenta(file.name,cuentas,f.e,f.l?.cuentaLibro)
  f.id=asignacion.id
  f.info=asignacion.aviso
  if(filas.some(x=>x.h===f.h)&&((f.e??f.l)!.movimientos.length>0))throw Error("Archivo repetido")
@@ -66,19 +66,14 @@ export function Lote({cuentas,p,uid,refrescar,cargando}:{cargando:boolean,cuenta
  return <section onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!ocupado&&!cargando)leer(e.dataTransfer.files)}}>
  <h2>Carga masiva · {p}</h2>
  <div className="guiaArchivos" id="guia-archivos">
-   <h3>¿Cómo nombrar los archivos?</h3>
-   <p>Use los <strong>últimos cuatro dígitos</strong> de la cuenta, incluidos los ceros iniciales. Por ejemplo, para <strong>0482-6</strong> puede usar <strong>0482</strong> o <strong>4826</strong>. Suba un libro y un extracto del mismo mes sin cambiar la extensión.</p>
-   <dl>
-     <div><dt>Libro SIGAM · Excel</dt><dd><code>0482_Libros.xlsx</code> <small>.xls o .xlsx</small></dd></div>
-     <div><dt>Bancolombia · Excel</dt><dd><code>0482_Extractos_Bancolombia.xlsx</code> <small>.xls o .xlsx</small></dd></div>
-     <div><dt>Davivienda · Texto</dt><dd><code>0482_Extractos_Davivienda.txt</code> <small>.txt</small></dd></div>
-     <div><dt>Banco Agrario · Excel o Word</dt><dd><code>0482_Extractos_Agrario.xls</code> <small>.xls, .xlsx o .docx</small></dd></div>
-   </dl>
+   <h3>Sube los archivos con su nombre original</h3>
+   <p>El sistema busca el número de cuenta dentro del libro SIGAM (.xls o .xlsx) y del extracto de Bancolombia (Excel), Agrario (Excel o Word) o Davivienda (.txt). Revisa la cuenta asignada antes de guardar.</p>
+   <p>Si el archivo no tiene número de cuenta, puedes asignarlo manualmente o usar los nombres opcionales <code>0482_Libros.xlsx</code> y <code>0482_Extractos_Bancolombia.xlsx</code>.</p>
    <p>Se admiten libros y extractos sin movimientos con saldos verificables, incluso en cero. Si varias cuentas coinciden, use <strong>Asignar cuenta</strong>. El número del extracto se verifica antes de procesar.</p>
  </div>
  <p>Arrastre los archivos aquí o selecciónelos juntos. Cada cuenta válida se guarda en Elaboración como versión 1, incluso con diferencias. Las conciliaciones activas se conservan.</p>
  <input type="file" aria-label="Libros SIGAM y extractos bancarios" aria-describedby="guia-archivos" multiple disabled={cargando||ocupado} accept=".txt,.docx,.xlsx,.xls" onChange={e=>{if(e.target.files)leer(e.target.files);e.target.value=""}}/>
- {lista.map(f=><p key={f.nombre+f.h}>{f.nombre} · {f.e?.banco||"Libro"} {f.e?.periodo} · <strong>{(f.e??f.l)!.movimientos.length||"Sin"} movimientos</strong> {!f.id&&f.info} <select disabled={cargando||ocupado} value={f.id} onChange={e=>set(lista.map(x=>x===f?{...x,id:e.target.value}:x))}><option value="">Asignar cuenta</option>{cuentas.map(c=><option key={c.id} value={c.id}>{c.banco} · {c.enlace} {c.numeroCuenta}</option>)}</select></p>)}
+ {lista.map(f=><p key={f.nombre+f.h}>{f.nombre} · {f.e?.banco||"Libro"} {f.e?.periodo} · {f.e?.cuenta||f.l?.cuentaLibro||"Sin número interno"} · <strong>{(f.e??f.l)!.movimientos.length||"Sin"} movimientos</strong> {!f.id&&f.info} <select disabled={cargando||ocupado} value={f.id} onChange={e=>set(lista.map(x=>x===f?{...x,id:e.target.value}:x))}><option value="">Asignar cuenta</option>{cuentas.map(c=><option key={c.id} value={c.id}>{c.banco} · {c.enlace} {c.numeroCuenta}</option>)}</select></p>)}
  <button disabled={cargando||ocupado||!lista.length||lista.some(x=>!x.id)} onClick={procesar}>{ocupado?"Procesando…":"Guardar versiones iniciales"}</button>
  {creadas.map(c=><p key={c.id}>{c.enlace} · Versión 1 guardada · <Link to={"/cuentas/"+c.id+"?anio="+p.slice(0,4)+"&mes="+p.slice(5)}>Abrir para revisar y ajustar</Link></p>)}
  {log.map((x,i)=><p key={i}>{x}</p>)}</section>

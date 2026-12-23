@@ -303,3 +303,33 @@ test("Consulta la última conciliación hasta el período elegido sin tomar mese
  assert.equal(ultimoPeriodo(h,"2026-12"),"2026-12")
  assert.equal(ultimoPeriodo(h,"2025-12"),"")
 })
+
+import {gestionVigente,cuentasGestionadas} from "./src/engine/antiguedad"
+import {numeroAgrario} from "./src/parsers/parseExtractoAgrario"
+test("La gestión se evalúa en toda la cuenta y la solución solo rige para su conciliación",()=>{
+ const g={periodo:"2026-11",fecha:"21/12/2026",solucion:"2026-12-21",ciclo:"A"}
+ assert.equal(gestionVigente([g],"2026-11","A"),g)
+ assert.equal(gestionVigente([g],"2026-12","A"),undefined)
+ assert.equal(gestionVigente([g],"2026-11","B"),undefined)
+ const c={id:"a"}
+ assert.equal(cuentasGestionadas([{c,g},{c}]).has("a"),false)
+ assert.equal(cuentasGestionadas([{c,g},{c,g}]).has("a"),true)
+})
+test("Asignación por número de cuenta interno en libros y extractos con nombres genéricos",()=>{
+ const lista=[{id:"a",banco:"Agrario",enlace:"2256-1 Filandia"}]
+ const cuenta=numeroAgrario("NÚMERO DE CUENTA\nDIRECCIÓN | 454453022561\nRESUMEN DE MOVIMIENTO")
+ assert.equal(cuenta,"454453022561")
+ assert.equal(identificarCuenta("Reporte.xlsx",lista,undefined,"4-5445-302256-1").id,"a")
+ assert.equal(identificarCuenta("2026_noviembre.xls",lista,{banco:"Agrario",cuenta}).id,"a")
+ assert.equal(identificarCuenta("Reporte.xlsx",lista).id,"")
+ assert.equal(identificarCuenta("Reporte.xlsx",[...lista,{...lista[0],id:"b"}],undefined,cuenta).id,"")
+})
+
+import {gestionVencida} from "./src/engine/antiguedad"
+test("Alertas incluye solo compromisos vencidos sin solución desde el día siguiente al plazo",()=>{
+ const g={plazo:"2026-11-30",solucion:""}
+ assert.equal(gestionVencida(g,"2026-11-30"),false)
+ assert.equal(gestionVencida(g,"2026-12-01"),true)
+ assert.equal(gestionVencida({...g,solucion:"2026-12-01"},"2026-12-02"),false)
+ assert.equal(gestionVencida({...g,plazo:""},"2026-12-01"),false)
+})
