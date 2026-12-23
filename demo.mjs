@@ -35,7 +35,8 @@ if(!localStorage.getItem(key)){
 
 
 export const query=x=>({path:x}),orderBy=x=>x
-export const onSnapshot=(ref,callback)=>{
+export const onSnapshot=(ref,opciones,recibir)=>{
+ const callback=typeof opciones==="function"?opciones:recibir
  const listener=async()=>{
  if(ref.path){
  const s=await getDocs(ref.path)

@@ -149,3 +149,17 @@ test("Reabre una migración verificada solo en el detalle sin perder la versión
  assert.equal(lista[0].verificadoPor,undefined)
  assert.equal(lista[1].verificado,true)
 })
+
+test("Firmantes compartidos en tiempo real con control de cambios concurrentes",async()=>{
+ const leer=()=>new Promise((resolve,reject)=>{const salir=d.observarFirmas(x=>{salir();resolve(x)},reject)})
+ const anterior=await leer()
+ assert.equal(anterior.revision,0)
+ const nombres=anterior.firmantes.map((f,i)=>({...f,nombre:"Firma "+i}))
+ await d.guardarFirmas(nombres,0,"demo")
+ assert.deepEqual((await leer()).firmantes,nombres)
+ await assert.rejects(d.guardarFirmas(nombres,0,"otra"))
+ await assert.rejects(d.guardarFirmas([],1,"demo"))
+ nombres[1]={nombre:"Nuevo nombre",rol:"Nuevo cargo"}
+ await d.guardarFirmas(nombres,1,"demo")
+ assert.deepEqual(await leer().then(x=>x.firmantes),nombres)
+})

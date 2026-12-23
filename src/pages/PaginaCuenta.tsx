@@ -42,8 +42,8 @@ import {
 import { derivarPartidasAnteriores } from "../engine/partidasAnteriores";
 import { exportarConciliacionXlsx, exportarPartidasNoCruzadasXlsx } from "../utils/exportarXlsx";
 import { leerConciliacionXlsx } from "../utils/importarConciliacionXlsx";
-import { FormatoImpresion, fmtFechaCorta, type Firmante } from "../components/FormatoImpresion";
-import { FIRMANTES_DEFECTO } from "../config/entidad";
+import { FormatoImpresion, fmtFechaCorta } from "../components/FormatoImpresion";
+import {useFirmantes} from "../components/PanelFirmantes"
 import { fmtCOP, parseMonto } from "../utils/normalizacion";
 import type { Cuenta, ExtractoNormalizado, LibroNormalizado, Movimiento, PartidaAnterior, ResultadoConciliacion } from "../types/domain";
 
@@ -114,8 +114,7 @@ export function PaginaCuenta() {
   const [nuevaPartidaDescripcion, setNuevaPartidaDescripcion] = useState("");
   const [nuevaPartidaValor, setNuevaPartidaValor] = useState("");
 
-  // Formato impreso: firmantes editables
-  const [firmantes, setFirmantes] = useState<Firmante[]>(FIRMANTES_DEFECTO.map((f) => ({ ...f })));
+  const {firmantes,error:errorFirmas}=useFirmantes()
   const [mostrarVistaPrevia, setMostrarVistaPrevia] = useState(false);
 
   const periodo = `${anio}-${String(mes).padStart(2, "0")}`;
@@ -782,8 +781,9 @@ export function PaginaCuenta() {
             <button disabled={ocupada} className="verificar-cuenta" onClick={()=>guardar("Cerrada")}>
               Verificar y bloquear
             </button>:resultado.verificado&&<span>✓ Verificado por {resultado.verificadoPor}</span>}
-          <button onClick={()=>setMostrarVistaPrevia(true)}>Vista previa / imprimir</button>
-          <button className="exportar-cuenta" onClick={()=>exportarConciliacionXlsx(cuenta,resultado,firmantes)}>Exportar XLSX</button>
+          {(!firmantes||errorFirmas)&&<span role="status">{errorFirmas||"Cargando firmantes…"}</span>}
+          <button disabled={!firmantes||!!errorFirmas} onClick={()=>setMostrarVistaPrevia(true)}>Vista previa / imprimir</button>
+          <button disabled={!firmantes||!!errorFirmas} className="exportar-cuenta" onClick={()=>exportarConciliacionXlsx(cuenta,resultado,firmantes)}>Exportar XLSX</button>
           {!bloqueado&&<>
             {Math.abs(resultado.saldoPendiente) >= 0.005 && Math.abs(resultado.saldoPendiente) <= LIMITE_AJUSTE && (
               <button disabled={ocupada} onClick={ajustarDiferenciaMinima}>
@@ -1314,24 +1314,15 @@ export function PaginaCuenta() {
             </Paso>
           )}
 
-          <Paso titulo="Firmantes del formato impreso"><div className="firmantes-editor">
-            {firmantes.map((f, i) => (
-              <div key={i} className="firmante-linea">
-                <input
-                  type="text"
-                  placeholder={`Nombre (${f.rol})`}
-                  value={f.nombre}
-                  onChange={(e) => setFirmantes((prev) => prev.map((x, j) => (j === i ? { ...x, nombre: e.target.value } : x)))}
-                />
-                <span>{f.rol}</span>
-              </div>
-            ))}
-          </div></Paso>
+          <Paso titulo="Firmantes del formato impreso">
+            {firmantes?.map((f,i)=><p key={i}><strong>{f.nombre||"Firma manual"}</strong> · {f.rol}</p>)}
+            {perfil?.rol==="administrador"&&<Link to="/usuarios">Editar firmantes en Usuarios</Link>}
+          </Paso>
 
         </div>
       )}
 
-      </fieldset>{mostrarVistaPrevia && resultado && cuenta && (
+      </fieldset>{mostrarVistaPrevia && resultado && cuenta && firmantes && !errorFirmas && (
         <div className="overlay-modal" onClick={() => setMostrarVistaPrevia(false)}>
           <div className="modal-vista-previa" onClick={(e) => e.stopPropagation()}>
             <div className="modal-cabecera">

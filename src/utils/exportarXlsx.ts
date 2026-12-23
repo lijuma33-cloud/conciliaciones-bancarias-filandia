@@ -80,7 +80,7 @@ export function exportarConciliacionXlsx(
   );
 
   const ws = XLSX.utils.aoa_to_sheet(filas);
-  ws["!cols"] = [{ wch: 45 }, { wch: 20 }, { wch: 20 }];
+  ws["!cols"] = [45,20,20].map((min,i)=>({wch:Math.max(min,(firmantes[i]?.nombre.length??0)+3,(firmantes[i]?.rol.length??0)+3)}));
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Conciliación");

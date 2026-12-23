@@ -10,7 +10,7 @@ import {
   collection,
   doc,
   getDoc,
-  getDocs,
+  getDocs, onSnapshot,
   setDoc,
   addDoc,
   runTransaction, updateDoc,
@@ -19,6 +19,8 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "./config";
+import {FIRMANTES_DEFECTO} from "../config/entidad"
+import type {Firmante} from "../components/FormatoImpresion"
 import type { Cuenta, ResultadoConciliacion, Usuario } from "../types/domain";
 
 export async function listarCuentas(): Promise<Cuenta[]> {
@@ -202,4 +204,29 @@ export async function versiones(id:string,p:string){
 
 export async function guardarCargaMasiva(r:ResultadoConciliacion){
   return guardarNuevaVersionConciliacion({...r,ciclo:crypto.randomUUID(),etapa:"Elaboración",verificado:false},0)
+}
+
+const refFirmas=()=>doc(db,"configuracion","firmantes")
+export type ConfigFirmas={firmantes:Firmante[],revision:number}
+export function observarFirmas(recibir:(config:ConfigFirmas)=>void,error:(e:Error)=>void){
+ return onSnapshot(refFirmas(),{includeMetadataChanges:true},s=>{
+   if(s.metadata.hasPendingWrites)return
+   if(!s.exists()&&s.metadata.fromCache)return
+   const config=s.data() as ConfigFirmas|undefined
+   if(config&&(!Array.isArray(config.firmantes)||config.firmantes.length!==3||!Number.isInteger(config.revision))){
+     error(Error("Configuración de firmas incompleta."));return
+   }
+   recibir(config??{firmantes:FIRMANTES_DEFECTO,revision:0})
+ },error)
+}
+export async function guardarFirmas(filas:Firmante[],revision:number,uid:string){
+ const firmantes=filas.map(f=>({nombre:f.nombre.trim(),rol:f.rol.trim()}))
+ if(firmantes.length!==3||firmantes.some(f=>!f.rol||f.rol.length>100||f.nombre.length>100))
+   throw Error("Complete los tres cargos. Cada campo admite hasta 100 caracteres.")
+ const ref=refFirmas()
+ await runTransaction(db,async tx=>{
+   const actual=(await tx.get(ref)).data()
+   if((actual?.revision??0)!==revision)throw Error("Otro administrador actualizó los firmantes. Cargue los datos vigentes antes de guardar.")
+   tx.set(ref,{firmantes,revision:revision+1,uid,actualizadoEn:serverTimestamp()})
+ })
 }
