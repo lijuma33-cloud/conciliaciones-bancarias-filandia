@@ -67,8 +67,8 @@ service cloud.firestore {
           firmaValida(d.firmantes[0]) && firmaValida(d.firmantes[1]) && firmaValida(d.firmantes[2]);
       }
       allow get: if estaActivo();
-      allow create: if esAdmin() && panelValido() && request.resource.data.revision==1;
-      allow update: if esAdmin() && panelValido() && request.resource.data.revision==resource.data.revision+1;
+      allow create: if estaActivo() && panelValido() && request.resource.data.revision==1;
+      allow update: if estaActivo() && panelValido() && request.resource.data.revision==resource.data.revision+1;
       allow delete: if false;
     }
 
@@ -203,7 +203,15 @@ service cloud.firestore {
       allow create: if estaActivo() && request.resource.data.uid == request.auth.uid &&
         request.resource.data.creada == request.time && request.resource.data.k is string &&
         request.resource.data.nota is string && request.resource.data.responsable is string;
-      allow update, delete: if false;
+      allow update: if estaActivo() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['solucion','fechaParcial','actualizadoPor','actualizadaEn','revision']) &&
+        request.resource.data.actualizadoPor == request.auth.uid &&
+        request.resource.data.actualizadaEn == request.time &&
+        request.resource.data.revision == resource.data.get('revision',0)+1 &&
+        request.resource.data.solucion is string && request.resource.data.fechaParcial is string &&
+        (request.resource.data.solucion.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') ||
+         (request.resource.data.solucion == '' && request.resource.data.fechaParcial.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')));
+      allow delete: if esAdmin();
     }
     match /trazabilidad/{eventoId} {
       allow read: if esAdmin();

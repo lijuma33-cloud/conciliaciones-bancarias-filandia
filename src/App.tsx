@@ -1,3 +1,4 @@
+import {Configuracion} from "./pages/Configuracion"
 import {Navegacion} from "./components/Navegacion"
 import {Centro} from "./pages/Centro"
 import { BrowserRouter, Routes, Route, Navigate, Link } from "react-router-dom";
@@ -101,6 +102,7 @@ function AppRutas() {
           </RutaProtegida>
         }
       />
+      <Route path="/configuracion" element={<RutaProtegida><Layout><Configuracion/></Layout></RutaProtegida>}/>
       <Route
         path="/usuarios"
         element={

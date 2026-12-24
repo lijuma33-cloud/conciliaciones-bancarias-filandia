@@ -17,6 +17,7 @@ export function Migas() {
   if (location.pathname==="/centro")partes.push({texto:"Gestión mensual"})
   else if(location.pathname==="/verificaciones")partes.push({texto:"Verificaciones"})
   else if(location.pathname==="/rendimientos")partes.push({texto:"Rendimientos"})
+  else if(location.pathname==="/configuracion") partes.push({texto:"Configuración"})
   else if (location.pathname.startsWith("/usuarios")) {
     partes.push({ texto: "Usuarios" });
   } else if (cuentaId) {

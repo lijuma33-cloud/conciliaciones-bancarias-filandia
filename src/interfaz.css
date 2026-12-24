@@ -265,3 +265,16 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .formato-firmas{gap:12px;break-inside:avoid}
 .formato-firmas .firma-bloque{flex:1;min-width:0;overflow-wrap:anywhere}
 @media(max-width:700px){.panel-firmantes .fila-firmante{grid-template-columns:1fr;gap:8px}}
+
+.acciones-seg,.resumen-seg{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:10px 0}
+.acciones-seg label,.resumen-seg strong{display:block}
+.acciones-seg input{display:block;max-width:165px}
+.resumen-seg button{flex:1;min-width:110px;background:#edf5ff;color:#174777;border:1px solid #bdd7f2;padding:12px}
+.resumen-seg strong{font-size:1.45rem}
+.resumen-seg button[aria-pressed=true]{background:#115494;color:white}
+.tabla-seg{overflow:auto;max-height:420px;margin-top:12px}
+.tabla-seg table{width:100%;min-width:680px}
+.tabla-seg th{position:sticky;top:0;background:#edf4fb}
+.tabla-seg td,.registro-seg{white-space:normal;overflow-wrap:anywhere;padding:10px;border-bottom:1px solid #dce7f1}
+.registro-seg{min-width:260px;text-align:left}
+.acciones-seg .borrar-seg{color:#a01824;background:#fff1f2;border:1px solid #f0c0c4}

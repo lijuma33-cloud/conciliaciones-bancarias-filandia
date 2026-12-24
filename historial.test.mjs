@@ -131,6 +131,20 @@ test("La gestión conjunta comparte fecha y plazo, conserva la individual y omit
  assert.equal(mapa.get("uno")[1].nota,"Solicitud")
  await assert.rejects(d.registrarGestiones(["tres"],{...g,nota:" "}))
  assert.equal((await leer()).has("tres"),false)
+ const usuario={uid:"b",rol:"operador"}
+ const anterior=mapa.get("uno")[0]
+ await d.cambiarGestion(anterior,usuario,"parcial","2025-01-01")
+ const parcial=(await leer()).get("uno")[0]
+ assert.equal(parcial.fechaParcial,"2025-01-01")
+ assert.equal(parcial.solucion,"")
+ await assert.rejects(d.cambiarGestion(anterior,usuario,"resolver","2025-01-02"))
+ await d.cambiarGestion(parcial,usuario,"resolver","2025-01-02")
+ const final=(await leer()).get("uno")[0]
+ assert.equal(final.solucion,"2025-01-02")
+ await assert.rejects(d.cambiarGestion(final,usuario,"borrar",""))
+ await d.cambiarGestion(final,{...usuario,rol:"administrador"},"borrar","")
+ assert.equal((await leer()).get("uno")[0].nota,"Solicitud")
+ assert.equal((await leer()).get("dos")[0].solucion,"")
 })
 
 test("Reabre una migración verificada solo en el detalle sin perder la versión cero",async()=>{

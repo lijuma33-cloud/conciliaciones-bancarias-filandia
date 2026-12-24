@@ -7,9 +7,7 @@ const logo="data:image/png;base64,"+fs.readFileSync("public/logo-filandia.png","
 const result=await build({entryPoints:["src/main.tsx"],bundle:true,minify:true,write:false,outdir:"muestra",jsx:"automatic",define:{"process.env.NODE_ENV":'"production"'},alias:{"firebase/firestore":path.resolve("demo.mjs")},plugins:[{name:"muestra",setup(b){
  b.onResolve({filter:/^(\.\.\/firebase\/config|\.\/config)$/},args=>args.importer.includes("src")?{path:"config",namespace:"fixture"}:undefined)
  b.onResolve({filter:/\/firebase\/AuthContext$/},()=>({path:"auth",namespace:"fixture"}))
- b.onResolve({filter:/\/pages\/PaginaUsuarios$/},()=>({path:path.resolve("src/components/PanelFirmantes.tsx"),namespace:"firmas-demo"}))
- b.onLoad({filter:/.*/,namespace:"firmas-demo"},args=>({loader:"tsx",resolveDir:path.dirname(args.path),contents:'import {PanelFirmantes} from "./PanelFirmantes";export function PaginaUsuarios(){return <><h1>Usuarios</h1><PanelFirmantes/></>}' }))
- b.onResolve({filter:/\/pages\/PaginaLogin$/},()=>({path:"auth",namespace:"fixture"}))
+ b.onResolve({filter:/\/pages\/(PaginaLogin|PaginaUsuarios)$/},()=>({path:"auth",namespace:"fixture"}))
  b.onLoad({filter:/.*/,namespace:"fixture"},()=>({contents:'export const db="",perfil={uid:"demo",nombre:"Ejemplo local",estado:"activo",rol:"administrador"},AuthProvider=({children})=>children,useAuth=()=>({perfil,usuarioFirebase:{uid:"demo"},logout:()=>alert("Esta vista solo contiene datos ficticios.")}),PaginaLogin=()=>null,PaginaUsuarios=()=>"La administración de usuarios está disponible en la aplicación."'}))
  b.onLoad({filter:/App\.tsx$/},args=>({loader:"tsx",contents:fs.readFileSync(args.path,"utf8").replaceAll("BrowserRouter","HashRouter")}))
 }}]})

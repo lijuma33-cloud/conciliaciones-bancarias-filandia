@@ -15,7 +15,7 @@ export function PanelFirmantes(){
  const [edicion,editar]=useState<ConfigFirmas>()
  const [ocupado,guardar]=useState(false)
  const [mensaje,avisar]=useState("")
- if(perfil?.rol!=="administrador")return null
+ if(!perfil)return null
  if(error||!config)return <p role="status">{error||"Consultando firmantes…"}</p>
  const actual=edicion??config
  const conflicto=!!edicion&&edicion.revision!==config.revision
@@ -42,7 +42,7 @@ export function PanelFirmantes(){
      </div>)}
      <button disabled={!edicion||ocupado||conflicto}>{ocupado?"Guardando…":"Guardar firmantes"}</button>
      {edicion&&<button type="button" disabled={ocupado} onClick={()=>{editar(undefined);avisar("")}}>{conflicto?"Cargar datos vigentes":"Cancelar"}</button>}
-     <span role="status">{conflicto&&!ocupado?"Otro administrador cambió los datos. Revise la versión vigente.":mensaje}</span>
+     <span role="status">{conflicto&&!ocupado?"Otro usuario cambió los datos. Revise la versión vigente.":mensaje}</span>
    </form>
  </section>
 }

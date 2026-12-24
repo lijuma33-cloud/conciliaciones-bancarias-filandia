@@ -3,7 +3,7 @@ import {db} from "./config"
 import type {ResultadoConciliacion as R} from "../types/domain"
 
 export type Borrador={base:number,r:R,fecha:string,revision:string}
-export type Gestion={fechaGestion?:string,lote?:string,periodo?:string,ciclo?:string,fecha:string,responsable:string,nota:string,plazo:string,soporte?:string,solucion:string,autor:string,uid:string,k:string}
+export type Gestion={id?:string,revision?:number,fechaParcial?:string,fechaGestion?:string,lote?:string,periodo?:string,ciclo?:string,fecha:string,responsable:string,nota:string,plazo:string,soporte?:string,solucion:string,autor:string,uid:string,k:string}
 const carpeta=(uid:string)=>collection(db,"usuarios",uid,"borradores")
 export const idBorrador=(id:string,p:string,ciclo?:string)=>id+"_"+p+(ciclo&&ciclo!=="inicial"?"_"+ciclo:"")
 const ref=(uid:string,id:string,p:string,ciclo?:string)=>doc(carpeta(uid),idBorrador(id,p,ciclo))
@@ -42,7 +42,7 @@ export function gestiones(mostrar:(mapa:Map<string,Gestion[]>)=>void,error:(e:Er
    const mapa=new Map<string,Gestion[]>()
    for(const d of s.docs){
      const {creada,...datos}=d.data()
-     const g=datos as Gestion
+     const g={...datos,id:d.id} as Gestion
      if(!mapa.has(g.k))mapa.set(g.k,[])
      mapa.get(g.k)!.push(g)
    }
@@ -58,4 +58,18 @@ export async function registrarGestiones(claves:string[],datos:Omit<Gestion,"k">
    for(const {ref,k} of documentos)tx.set(ref,{...datos,k,lote,creada:serverTimestamp()})
  })
  return unicas.length
+}
+
+export async function cambiarGestion(g:Gestion,usuario:{uid:string,rol:string},modo:"parcial"|"resolver"|"borrar",fecha:string){
+ if(!g.id)throw Error("Recargue la gestión.")
+ if(modo==="borrar"&&usuario.rol!=="administrador")throw Error("Solo el administrador puede borrar.")
+ if(modo!=="borrar"&&(!fecha||!Number.isFinite(Date.parse(fecha))||new Date(fecha).toISOString().slice(0,10)!==fecha||fecha>new Date().toLocaleDateString("sv-SE",{timeZone:"America/Bogota"})))throw Error("Indique una fecha válida hasta hoy.")
+ const ref=doc(db,"gestiones",g.id)
+ return runTransaction(db,async tx=>{
+   const actual=(await tx.get(ref)).data()
+   if(!actual||actual.revision!==g.revision)throw Error("Esta gestión cambió. Revise el registro.")
+   if(modo==="borrar"){tx.delete(ref);return}
+   tx.set(ref,{solucion:modo==="resolver"?fecha:"",fechaParcial:modo==="parcial"?fecha:g.fechaParcial||"",
+    actualizadoPor:usuario.uid,actualizadaEn:serverTimestamp(),revision:(g.revision??0)+1},{merge:true})
+ })
 }

@@ -1316,7 +1316,7 @@ export function PaginaCuenta() {
 
           <Paso titulo="Firmantes del formato impreso">
             {firmantes?.map((f,i)=><p key={i}><strong>{f.nombre||"Firma manual"}</strong> · {f.rol}</p>)}
-            {perfil?.rol==="administrador"&&<Link to="/usuarios">Editar firmantes en Usuarios</Link>}
+            <Link to="/configuracion">Editar firmantes en Configuración</Link>
           </Paso>
 
         </div>

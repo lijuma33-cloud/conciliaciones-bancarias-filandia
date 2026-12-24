@@ -21,12 +21,12 @@ export function agruparCuentas<T extends {c:Cuenta,a:PartidaAnterior,dias:number
  return [...cuentas.values()].sort((x,y)=>x.c.banco.localeCompare(y.c.banco)||x.c.enlace.localeCompare(y.c.enlace,"es",{numeric:true}))
 }
 
-export function gestionVigente<T extends {periodo?:string,ciclo?:string,fecha:string,solucion:string}>(lista:T[],periodo:string,ciclo="inicial"){
+export function gestionVigente<T extends {periodo?:string,ciclo?:string,fecha:string,solucion:string,revision?:number}>(lista:T[],periodo:string,ciclo="inicial"){
  return lista.find(g=>{
    if(g.periodo)return g.periodo===periodo&&(g.ciclo??"inicial")===ciclo
    // Los registros históricos no guardaban el período. Usar el mes de la solución o del registro.
    const fecha=g.fecha.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
-   const mes=g.solucion?.slice(0,7)||(fecha?fecha[3]+"-"+fecha[2].padStart(2,"0"):"")
+   const mes=(!g.revision&&g.solucion?.slice(0,7))||(fecha?fecha[3]+"-"+fecha[2].padStart(2,"0"):"")
    return mes===periodo
  })
 }
@@ -37,4 +37,11 @@ export function cuentasGestionadas(filas:{c:{id:string},g?:unknown}[]){
 
 export function gestionVencida(g:{plazo:string,solucion:string}|undefined,hoy:string){
  return !!g?.plazo&&!g.solucion&&g.plazo<hoy
+}
+
+export function estadoGestion(g:{solucion:string,fechaParcial?:string,plazo:string}|undefined,hoy:string){
+ if(!g)return "Sin gestión"
+ if(g.solucion)return "Solucionada"
+ if(g.fechaParcial)return "Parcial"
+ return gestionVencida(g,hoy)?"Vencida":"Pendiente"
 }

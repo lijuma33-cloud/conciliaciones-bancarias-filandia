@@ -226,7 +226,7 @@ export async function guardarFirmas(filas:Firmante[],revision:number,uid:string)
  const ref=refFirmas()
  await runTransaction(db,async tx=>{
    const actual=(await tx.get(ref)).data()
-   if((actual?.revision??0)!==revision)throw Error("Otro administrador actualizó los firmantes. Cargue los datos vigentes antes de guardar.")
+   if((actual?.revision??0)!==revision)throw Error("Otro usuario actualizó los firmantes. Cargue los datos vigentes antes de guardar.")
    tx.set(ref,{firmantes,revision:revision+1,uid,actualizadoEn:serverTimestamp()})
  })
 }

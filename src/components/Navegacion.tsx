@@ -11,6 +11,7 @@ const enlaces=[
  ["/rendimientos","Rendimientos","M3 3v18h18M7 15l5-5 3 3 6-8m-6 0h6v6"],
  ["/centro?vista=Asistente","Asistente","M3 4h18v13H9l-6 4ZM8 9h8m-8 4h5"],
  ["/centro?vista=Papelera","Papelera","M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"],
+ ["/configuracion","Configuración","M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
  ["/usuarios","Usuarios","M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 6 0 0 1 16 0"]
 ]
 export function Navegacion({admin}:{admin:boolean}){

@@ -325,11 +325,22 @@ test("Asignación por número de cuenta interno en libros y extractos con nombre
  assert.equal(identificarCuenta("Reporte.xlsx",[...lista,{...lista[0],id:"b"}],undefined,cuenta).id,"")
 })
 
-import {gestionVencida} from "./src/engine/antiguedad"
+import {estadoGestion,gestionVencida} from "./src/engine/antiguedad"
 test("Alertas incluye solo compromisos vencidos sin solución desde el día siguiente al plazo",()=>{
  const g={plazo:"2026-11-30",solucion:""}
  assert.equal(gestionVencida(g,"2026-11-30"),false)
  assert.equal(gestionVencida(g,"2026-12-01"),true)
  assert.equal(gestionVencida({...g,solucion:"2026-12-01"},"2026-12-02"),false)
  assert.equal(gestionVencida({...g,plazo:""},"2026-12-01"),false)
+})
+
+test("Las parciales conservan la alerta de vencimiento hasta la solución completa",()=>{
+ const dia="2026-12-01"
+ const g={plazo:"2026-11-30",solucion:"",fechaParcial:"2026-11-29"}
+ assert.equal(estadoGestion(undefined,dia),"Sin gestión")
+ assert.equal(estadoGestion(g,dia),"Parcial")
+ assert.equal(gestionVencida(g,dia),true)
+ const resuelta={...g,solucion:dia}
+ assert.equal(estadoGestion(resuelta,dia),"Solucionada")
+ assert.equal(gestionVencida(resuelta,dia),false)
 })

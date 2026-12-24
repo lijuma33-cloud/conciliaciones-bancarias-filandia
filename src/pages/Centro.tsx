@@ -1,3 +1,5 @@
+import {Registro,InformeGestiones} from "../components/InformeGestiones"
+import {estadoGestion} from "../engine/antiguedad"
 import {gestiones,registrarGestiones,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
 import {useSearchParams} from "react-router-dom"
 import {useState,useEffect} from "react"
@@ -43,9 +45,9 @@ function FormularioGestion({claves,periodo,ciclo,ultimo,fin}:{claves:string[],pe
 }
 function Seguimiento({k,lista,periodo,ciclo}:{k:string,lista:Gestion[],periodo:string,ciclo?:string}){
  const ultimo=gestionVigente(lista,periodo,ciclo)
- return <details><summary>{ultimo?.responsable||"Gestionar"} {ultimo?.plazo&&" · "+ultimo.plazo}</summary>
+ return <details><summary>{ultimo?.responsable||"Gestionar"}{ultimo?.fechaParcial&&" · Parcial"} {ultimo?.plazo&&" · "+ultimo.plazo}</summary>
  <FormularioGestion claves={[k]} periodo={periodo} ciclo={ciclo} ultimo={ultimo}/>
- {lista.map((g,i)=><p key={i}>{g.periodo||"Histórico"} · {g.fechaGestion||g.fecha} · {g.autor} · {g.responsable} · {g.nota} · {g.plazo} {g.solucion}</p>)}</details>
+ {lista.map((g,i)=><Registro key={g.id??i} g={g} vigente={ultimo===g}/>)}</details>
 }
 export function Centro(){
  const {perfil}=useAuth(),uid=perfil!.uid
@@ -94,13 +96,14 @@ export function Centro(){
  return ()=>{ok=false}
  },[p,n])
  useEffect(()=>{if(tab==="Papelera"&&perfil?.rol==="administrador")papelera().then(recuperar).catch(e=>err(String(e)))},[tab,n])
- const partidas=filas.flatMap(({c,ultima})=>!ultima?[]:pendientesGestion(ultima).map(a=>{
+ const todas=filas.flatMap(({c,ultima})=>!ultima?[]:pendientesGestion(ultima).map(a=>{
  const dias=a.fecha&&/^\d{4}-\d\d-\d\d$/.test(a.fecha)?Math.floor((Date.now()-Date.parse(a.fecha+"T00:00:00"))/86400000):NaN
  const k=JSON.stringify([c.id,a.id.replace(/^(prev-arr-)+/,""),a.fecha,a.tipo,a.valorAbsoluto,a.descripcion])
  const g=gestionVigente(mapa.get(k)??[],ultima.periodo,ultima.ciclo)
  const nivel=isNaN(dias)||dias<0?"Sin fecha válida":dias>limites[2]?"Crítica":dias>limites[1]?"Prioritaria":dias>limites[0]?"Seguimiento":"Reciente"
  return {c,r:ultima,a,dias,k,nivel,g,vencida:gestionVencida(g,dia)}
- })).filter(x=>!x.g?.solucion).sort((a,b)=>(b.dias||0)-(a.dias||0))
+ }))
+ const partidas=todas.filter(x=>!x.g?.solucion).sort((a,b)=>(b.dias||0)-(a.dias||0))
  const cerradas=filas.filter(x=>x.r?.estado==="CONCILIADA").length
  const alertas=filas.filter(x=>!x.r||x.r.estado!=="CONCILIADA"||x.r.etapa==="Devuelta"||x.r.pendientesExtracto.length+x.r.pendientesLibro.length>0)
  const gestionadas=cuentasGestionadas(partidas)
@@ -114,7 +117,10 @@ export function Centro(){
  const exportar=()=>{
  const wb=XLSX.utils.book_new()
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(resumen),"Cuentas")
- XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(partidas.map(({c,r,a,dias,nivel,g})=>({Banco:c.banco,Cuenta:c.enlace,Periodo:r.periodo,Fecha:a.fecha,Tipo:a.tipo,Concepto:a.descripcion,Valor:a.valorAbsoluto,Días:isNaN(dias)?"":dias,Nivel:nivel,...g}))),"Partidas")
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(partidas.map(({c,r,a,dias,nivel,g})=>({Banco:c.banco,Cuenta:c.enlace,Periodo:r.periodo,Fecha:a.fecha,Tipo:a.tipo,Concepto:a.descripcion,Valor:a.valorAbsoluto,Días:isNaN(dias)?"":dias,Nivel:nivel,Responsable:g?.responsable,Acción:g?.nota,Compromiso:g?.plazo,Parcial:g?.fechaParcial,Autor:g?.autor,Registro:g?.fecha}))),"Partidas")
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(todas.map(({c,r,a,g,vencida})=>({
+ Cuenta:c.enlace,Periodo:r.periodo,Tipo:a.tipo,Descripción:a.descripcion,Valor:a.valorAbsoluto,Estado:estadoGestion(g,dia),Vencida:vencida?"Sí":"No",Responsable:g?.responsable,Acción:g?.nota,Compromiso:g?.plazo,Parcial:g?.fechaParcial,Solución:g?.solucion
+ }))),"Gestiones")
  XLSX.writeFile(wb,"Informe-"+p+".xlsx")
  }
  const meses=[p];while(meses.length<6)meses.unshift(periodoAnterior(meses[0]))
@@ -158,6 +164,7 @@ export function Centro(){
  <input placeholder="Cuenta, banco, etapa o responsable" value={q} onChange={e=>buscar(e.target.value)}/>
  <table><thead><tr><th>Cuenta</th><th>Estado</th><th>Etapa</th><th>Responsable</th><th>Diferencia</th></tr></thead><tbody>
  {resumen.map((x,i)=>(q==="pendiente"?x.Estado!=="CONCILIADA":JSON.stringify(x).toLowerCase().includes(q.toLowerCase()))&&<tr key={i}><td><Link to={url(filas[i].c.id,p)}>{x.Cuenta}</Link></td><td>{x.Estado}</td><td>{x.Etapa}</td><td>{x.Responsable}</td><td>{x.Diferencia!=null?cop(x.Diferencia):"—"}</td></tr>)}</tbody></table></>}
+ {tab==="Alertas"&&!cargando&&<InformeGestiones filas={todas} mapa={mapa} dia={dia} aviso={Number(localStorage.getItem("aviso:"+uid)??7)}/>}
  {tab==="Alertas"&&!soloVencidas&&<><h2>Requieren atención</h2>{alertas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?.estado||"Sin registro"} · {r?.etapa}</p>)}</>}
  {["Partidas","Alertas"].includes(tab)&&<>
  <h2>Antigüedad al día de hoy</h2>

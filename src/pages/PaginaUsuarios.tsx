@@ -1,4 +1,3 @@
-import {PanelFirmantes} from "../components/PanelFirmantes"
 import { useEffect, useState, type FormEvent } from "react";
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
@@ -81,7 +80,6 @@ export function PaginaUsuarios() {
   return (
     <div className="pagina-usuarios">
       <h1>Usuarios</h1>
-      <PanelFirmantes/>
       <h2>Usuarios del sistema</h2>
 
       <table className="tabla-cuentas">
