@@ -177,3 +177,22 @@ test("Firmantes compartidos en tiempo real con control de cambios concurrentes",
  await d.guardarFirmas(nombres,1,"demo")
  assert.deepEqual(await leer().then(x=>x.firmantes),nombres)
 })
+
+test("Resolver en grupo respeta revisiones, fechas parciales y partidas ajenas",async()=>{
+ const u={uid:"b",rol:"operador"}
+ const leer=()=>new Promise(resolve=>{const cancelar=d.gestiones(m=>{cancelar();resolve(m)},()=>{})})
+ await d.registrarGestiones(["a1","a2","a3"],{...u,nota:"Verificar",responsable:"Caja",solucion:"",fecha:"01/01/2025",plazo:"2025-01-02"})
+ const m=await leer(),a=m.get("a1")[0],b=m.get("a2")[0]
+ await d.cambiarGestion(b,u,"parcial","2025-01-02")
+ await assert.rejects(d.resolverGestiones([a,b],u,"2025-01-03"))
+ assert.equal((await leer()).get("a1")[0].solucion,"")
+ const parcial=(await leer()).get("a2")[0]
+ assert.equal(await d.resolverGestiones([a,a,parcial],u,"2025-01-03"),2)
+ const fin=await leer()
+ for(const k of ["a1","a2"]){
+   assert.equal(fin.get(k).length,1)
+   assert.equal(fin.get(k)[0].solucion,"2025-01-03")
+ }
+ assert.equal(fin.get("a2")[0].fechaParcial,"2025-01-02")
+ assert.equal(fin.get("a3")[0].solucion,"")
+})

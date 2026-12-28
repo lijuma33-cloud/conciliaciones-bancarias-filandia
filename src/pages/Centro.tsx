@@ -1,6 +1,6 @@
 import {Registro,InformeGestiones} from "../components/InformeGestiones"
 import {estadoGestion} from "../engine/antiguedad"
-import {gestiones,registrarGestiones,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
+import {resolverGestiones,gestiones,registrarGestiones,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
 import {useSearchParams} from "react-router-dom"
 import {useState,useEffect} from "react"
 import {Link} from "react-router-dom"
@@ -43,6 +43,26 @@ function FormularioGestion({claves,periodo,ciclo,ultimo,fin}:{claves:string[],pe
  <button disabled={ocupado||!claves.length}>{ocupado?"Registrando…":fin?"Aplicar a "+claves.length+" partida(s)":"Registrar gestión"}</button>
  {aviso&&<span role="status">{aviso}</span>}</form>
 }
+function ResolverSeleccion({lista,total,fin}:{lista:Gestion[],total:number,fin:(cantidad:number)=>void}){
+ const {perfil}=useAuth()
+ const [fecha,elegir]=useState(fechaHoy)
+ const [ocupado,bloquear]=useState(false)
+ const [error,avisar]=useState("")
+ if(!lista.length)return <p>Registra una gestión antes de resolver estas partidas.</p>
+ return <div className="acciones-seg" style={{width:"100%"}}>
+ <label>Fecha de solución común<input type="date" value={fecha} disabled={ocupado} max={fechaHoy()} onChange={e=>elegir(e.target.value)}/></label>
+ <button type="button" disabled={ocupado||!fecha||fecha>fechaHoy()} onClick={async()=>{
+   if(!perfil||!confirm("¿Resolver "+lista.length+" gestión(es) con fecha "+fecha+"? Saldrán de pendientes."))return
+   bloquear(true);avisar("")
+   try{fin(await resolverGestiones(lista,perfil,fecha))}
+   catch(e){avisar("No se pudo resolver el grupo. "+String(e))}
+   finally{bloquear(false)}
+ }}>{ocupado?"Resolviendo…":"Resolver ("+lista.length+")"}</button>
+ {total>lista.length&&<p>{total-lista.length} sin gestión. Seguirán pendientes.</p>}
+ {error&&<p role="alert">{error}</p>}
+ </div>
+}
+
 function Seguimiento({k,lista,periodo,ciclo}:{k:string,lista:Gestion[],periodo:string,ciclo?:string}){
  const ultimo=gestionVigente(lista,periodo,ciclo)
  return <details><summary>{ultimo?.responsable||"Gestionar"}{ultimo?.fechaParcial&&" · Parcial"} {ultimo?.plazo&&" · "+ultimo.plazo}</summary>
@@ -180,7 +200,9 @@ export function Centro(){
  const r=detalle[0].r
  const ver=abierta===c.id
  const atrasos=detalle.filter(x=>x.vencida).length
- const elegidas=ver?detalle.filter(x=>marcadas.has(x.k)).map(x=>x.k):[]
+ const seleccion=ver?detalle.filter(x=>marcadas.has(x.k)):[]
+ const elegidas=seleccion.map(x=>x.k)
+ const resolubles=seleccion.flatMap(x=>x.g?[x.g]:[])
  return <Fragment key={c.id}>
  {(i===0||grupos[i-1].c.banco!==c.banco)&&<tr className="nombre-banco"><th colSpan={9}>{c.banco}</th></tr>}
  <tr className={"cuenta-antigua"+(gestionadas.has(c.id)?" gestionada":"")} onClick={()=>abrir(ver?"":c.id)}>
@@ -196,8 +218,13 @@ export function Centro(){
  <label><input type="checkbox" checked={elegidas.length===detalle.length} ref={el=>{if(el)el.indeterminate=elegidas.length>0&&elegidas.length<detalle.length}} onChange={e=>marcar(new Set(e.target.checked?detalle.map(x=>x.k):[]))}/> Seleccionar todas las visibles</label>
  <strong>{elegidas.length} de {detalle.length} seleccionadas</strong>
  {elegidas.length>0&&<><button onClick={()=>marcar(new Set())}>Limpiar selección</button>
+ <ResolverSeleccion lista={resolubles} total={elegidas.length} fin={cantidad=>{
+   marcar(prev=>{const copia=new Set(prev);for(const g of resolubles)copia.delete(g.k);return copia})
+   avisar("Gestiones resueltas en "+c.enlace+" · "+cantidad)
+ }}/>
+ <details style={{width:"100%"}} open={!resolubles.length}><summary>Registrar una nueva gestión conjunta</summary>
  <p>Se agregará la misma gestión a las partidas marcadas. Deja la solución en blanco si siguen pendientes.</p>
- <FormularioGestion claves={elegidas} periodo={r.periodo} ciclo={r.ciclo} fin={cantidad=>{marcar(new Set());avisar("Gestión registrada en "+cantidad+" partida(s) de "+c.enlace)}}/></>}
+ <FormularioGestion claves={elegidas} periodo={r.periodo} ciclo={r.ciclo} fin={cantidad=>{marcar(new Set());avisar("Gestión registrada en "+cantidad+" partida(s) de "+c.enlace)}}/></details></>}
  </div>
  <table><thead><tr><th>Elegir</th><th>Origen</th><th>Tipo</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
  {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k} className={marcadas.has(k)?"marcada-gestion":""}><td><input type="checkbox" aria-label={"Seleccionar "+a.tipo+" "+a.descripcion+" "+cop(a.valorAbsoluto)} checked={marcadas.has(k)} onChange={()=>marcar(prev=>{const copia=new Set(prev);if(copia.has(k))copia.delete(k);else copia.add(k);return copia})}/></td><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida&&<span className="gestion-vencida">Vencida</span>}</td><td><Seguimiento k={k} periodo={r.periodo} ciclo={r.ciclo} lista={mapa.get(k)||[]}/></td></tr>)}

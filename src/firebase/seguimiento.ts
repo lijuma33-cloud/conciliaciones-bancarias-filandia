@@ -61,15 +61,30 @@ export async function registrarGestiones(claves:string[],datos:Omit<Gestion,"k">
 }
 
 export async function cambiarGestion(g:Gestion,usuario:{uid:string,rol:string},modo:"parcial"|"resolver"|"borrar",fecha:string){
- if(!g.id)throw Error("Recargue la gestión.")
+ return aplicarCambios([g],usuario,modo,fecha)
+}
+
+export function resolverGestiones(lista:Gestion[],usuario:{uid:string,rol:string},fecha:string){
+ return aplicarCambios(lista,usuario,"resolver",fecha)
+}
+
+async function aplicarCambios(lista:Gestion[],usuario:{uid:string,rol:string},modo:"parcial"|"resolver"|"borrar",fecha:string){
+ if(!lista.length||lista.some(g=>!g.id))throw Error("Seleccione gestiones vigentes.")
+ const unicas=[...new Map(lista.map(g=>[g.id,g])).values()]
  if(modo==="borrar"&&usuario.rol!=="administrador")throw Error("Solo el administrador puede borrar.")
  if(modo!=="borrar"&&(!fecha||!Number.isFinite(Date.parse(fecha))||new Date(fecha).toISOString().slice(0,10)!==fecha||fecha>new Date().toLocaleDateString("sv-SE",{timeZone:"America/Bogota"})))throw Error("Indique una fecha válida hasta hoy.")
- const ref=doc(db,"gestiones",g.id)
+ const filas=unicas.map(g=>({g,ref:doc(db,"gestiones",g.id!)}))
  return runTransaction(db,async tx=>{
+   await Promise.all(filas.map(async ({g,ref})=>{
    const actual=(await tx.get(ref)).data()
    if(!actual||actual.revision!==g.revision)throw Error("Esta gestión cambió. Revise el registro.")
-   if(modo==="borrar"){tx.delete(ref);return}
+   if(modo==="resolver"&&actual.solucion)throw Error("Una gestión ya fue resuelta. Revise la selección.")
+   }))
+   for(const {g,ref} of filas){
+   if(modo==="borrar"){tx.delete(ref);continue}
    tx.set(ref,{solucion:modo==="resolver"?fecha:"",fechaParcial:modo==="parcial"?fecha:g.fechaParcial||"",
     actualizadoPor:usuario.uid,actualizadaEn:serverTimestamp(),revision:(g.revision??0)+1},{merge:true})
+   }
+   return filas.length
  })
 }
