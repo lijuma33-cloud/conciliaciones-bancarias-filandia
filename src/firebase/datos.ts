@@ -230,3 +230,15 @@ export async function guardarFirmas(filas:Firmante[],revision:number,uid:string)
    tx.set(ref,{firmantes,revision:revision+1,uid,actualizadoEn:serverTimestamp()})
  })
 }
+
+export function prepararRecuperacion(base:ResultadoConciliacion,anterior:ResultadoConciliacion):ResultadoConciliacion{
+ if(base.verificado||base.etapa==="Cerrada"||base.etapa==="Aprobada")throw Error("El administrador debe reabrir la conciliación.")
+ if(base.cuentaId!==anterior.cuentaId||base.periodo!==anterior.periodo||
+   (base.ciclo??"inicial")!==(anterior.ciclo??"inicial")||!(anterior.version<base.version))
+   throw Error("Seleccione una versión anterior de esta conciliación.")
+ const copia={...anterior} as ResultadoConciliacion & {guardadoEn?:unknown}
+ delete copia.guardadoEn
+ delete copia.verificadoPor
+ delete copia.verificadoEn
+ return {...copia,version:base.version,ciclo:base.ciclo??"inicial",verificado:false,etapa:"Elaboración",nota:"Recuperada desde la versión "+anterior.version}
+}

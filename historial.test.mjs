@@ -196,3 +196,17 @@ test("Resolver en grupo respeta revisiones, fechas parciales y partidas ajenas",
  assert.equal(fin.get("a2")[0].fechaParcial,"2025-01-02")
  assert.equal(fin.get("a3")[0].solucion,"")
 })
+
+test("Recuperar una versión crea otra sin borrar el historial ni copiar la verificación",async()=>{
+ const cuentaId=id,p="2021-03", original={...r,periodo:p,cuentaId,ciclo:"prueba",saldoLibro:120,etapa:"Elaboración",verificado:false}
+ await d.guardarNuevaVersionConciliacion(original,0)
+ await d.guardarNuevaVersionConciliacion({...original,saldoLibro:300},1)
+ const [actual,v1]=await d.versiones(cuentaId,p)
+ assert.throws(()=>d.prepararRecuperacion({...actual,verificado:true},v1))
+ assert.throws(()=>d.prepararRecuperacion(actual,{...v1,ciclo:"otro"}))
+ const copia=d.prepararRecuperacion(actual,{...v1,verificado:true,verificadoPor:"Anterior"})
+ assert.equal(copia.verificado,false)
+ assert.equal(copia.verificadoPor,undefined)
+ await d.guardarNuevaVersionConciliacion(copia,actual.version)
+ assert.deepEqual((await d.versiones(cuentaId,p)).map(x=>[x.version,x.saldoLibro]),[[3,120],[2,300],[1,120]])
+})

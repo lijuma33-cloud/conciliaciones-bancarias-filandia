@@ -13,7 +13,7 @@ import {requiereCarga,ultimoMesVencido} from "../engine/inicio"
 import {useRef} from "react"
 import {guardarBorrador, recuperar, observarPeriodo} from "../firebase/seguimiento"
 import {validar,huella,fechaOrigen} from "../engine/control"
-import {versiones} from "../firebase/datos"
+import {versiones,prepararRecuperacion} from "../firebase/datos"
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams, Link } from "react-router-dom";
 import * as XLSX from "xlsx";
@@ -681,6 +681,18 @@ export function PaginaCuenta() {
     setResultado(revertirCruceAutomatico(resultado, indice));
   }
 
+  function cargarAnterior(v:ResultadoConciliacion){
+    if(!base||ocupada||bloqueado||!listo)return
+    try{
+      const copia=prepararRecuperacion(base,v)
+      if(!confirm("¿Cargar la versión "+v.version+" de "+periodo+"? Se reemplazarán los cambios sin guardar y tu copia automática. Las versiones guardadas se conservarán."))return
+      setSelLibro(new Set());setSelExtracto(new Set());setSelPartidas(new Set())
+      setClaseTipo({});setClaseMotivo({});filtrar("");filtrarTipos({});setJustificacion("")
+      setLibro(null);setExtracto(null);hash({libro:"",extracto:""});setAdvertenciasParseo([]);setAdvertenciasImportacion([])
+      setMostrarVistaPrevia(false);setError(null);setResultado(copia);historial([])
+    }catch(e){setError(String(e))}
+  }
+
   async function guardar(destino?:"Cerrada"|"Devuelta") {
     if (edicion || !resultado || !perfil || !cuenta || borrando || conflicto || guardando || cargandoPeriodo || borrador) return;
     setGuardando(true);
@@ -695,7 +707,7 @@ export function PaginaCuenta() {
           throw Error("Para verificar se necesita diferencia cero y ningún movimiento pendiente. Puede guardar el avance.")
         if(!confirm("¿Guardar y verificar la conciliación de "+cuenta.enlace+" de "+periodo+"? Quedará bloqueada hasta que un administrador autorice la edición."))return
       }
-      const nota=etapa==="Devuelta"?"Reabierta por "+perfil.nombre:""
+      const nota=etapa==="Devuelta"?"Reabierta por "+perfil.nombre:resultado!==base&&resultado.nota?.startsWith("Recuperada desde la versión ")?resultado.nota:""
       const registro:ResultadoConciliacion={...(bloqueado?base!:resultado),ciclo:base?(base.ciclo??"inicial"):crypto.randomUUID(),etapa,nota,responsable:bloqueado?base?.responsable:perfil.nombre,
         ...(etapa==="Cerrada"?{verificado:true,verificadoPor:perfil.nombre,verificadoEn:new Date().toISOString()}:
          {verificado:false,verificadoPor:undefined,verificadoEn:undefined})}
@@ -805,17 +817,29 @@ export function PaginaCuenta() {
         {edicion&&<strong>Edición de cruce · confirme o cancele abajo</strong>}
       </div>
       <div className="barraControl no-imprimir">{periodo} · {bloqueado?"Verificada / bloqueada":"Editable"} · {desglose&&desglose.heredada!=null&&<>Heredada {fmtCOP(desglose.heredada)} · Mes proyectado {fmtCOP(desglose.mes!)} · </>}Diferencia actual {fmtCOP(resultado?.saldoPendiente??0)} · {conflicto?"Revise el historial antes de continuar.":mensaje}
-      {base?.nota&&<p>{base.nota}</p>}
+      {resultado!==base&&resultado?.nota?.startsWith("Recuperada desde la versión ")?<strong>{resultado.nota}. Revisa y pulsa Guardar conciliación para crear una nueva versión.</strong>:base?.nota&&<p>{base.nota}</p>}
       {borrador&&!bloqueado&&<button onClick={()=>{setResultado(borrador);setBorrador(null);avisar('Borrador recuperado')}}>Recuperar borrador</button>}
       {borrador&&!bloqueado&&<button onClick={()=>{if(confirm("¿Continuar con la versión guardada? El próximo cambio reemplazará su borrador."))setBorrador(null)}}>Continuar sin recuperar</button>}
       {resultado&&!edicion&&!borrador&&!cargandoPeriodo&&<>
       {bloqueado&&<strong>Edición bloqueada</strong>}
       {perfil?.rol==="administrador"&&bloqueado&&<button disabled={ocupada} onClick={()=>guardar("Devuelta")}>Reabrir</button>}
-      <button onClick={async()=>historial(hist.length?[]:await versiones(cuenta.id,periodo))}>Comparar versiones</button>
+      <button onClick={async()=>{
+        if(hist.length)return historial([])
+        const trabajo=cola.current
+        try{
+          const lista=await versiones(cuenta.id,periodo)
+          if(trabajo!==cola.current)return
+          historial(lista)
+          if(!lista.length)avisar("Este período todavía no tiene versiones guardadas.")
+        }catch(e){setError("No se pudo consultar el historial. "+String(e))}
+      }}>Comparar versiones</button>
       </>}</div>
       {error&&<p role="alert" className="error">{error}</p>}
       </div>
-      {hist.length>0&&<table><thead><tr><th>Versión</th><th>Etapa</th><th>Banco</th><th>Libro</th><th>Diferencia</th><th>Observación</th></tr></thead><tbody>{hist.map((v,i)=><tr key={i}><td>{v.version}</td><td>{v.etapa}</td><td>{fmtCOP(v.saldoExtracto)}</td><td>{fmtCOP(v.saldoLibro)}</td><td>{fmtCOP(v.saldoPendiente)}</td><td>{v.nota}</td></tr>)}</tbody></table>}
+      {hist.length>0&&<div className="no-imprimir" style={{overflowX:"auto"}}>
+      {bloqueado&&<p>Para cargar una versión, un administrador debe pulsar Reabrir y volver a Comparar versiones.</p>}
+      {hist.length===1&&<p>Solo hay una versión guardada en este historial.</p>}
+      <table><thead><tr><th>Versión</th><th>Responsable</th><th>Etapa</th><th>Banco</th><th>Libro</th><th>Diferencia</th><th>Observación</th><th>Recuperación</th></tr></thead><tbody>{hist.map((v,i)=><tr key={i}><td>{v.version}</td><td>{v.responsable||v.creadoPor}</td><td>{v.etapa}</td><td>{fmtCOP(v.saldoExtracto)}</td><td>{fmtCOP(v.saldoLibro)}</td><td>{fmtCOP(v.saldoPendiente)}</td><td>{v.nota}</td><td>{base&&v.version<base.version?<button disabled={ocupada||bloqueado||!listo} onClick={()=>cargarAnterior(v)}>Cargar esta versión</button>:v.version===base?.version?"Actual":"Recargar período"}</td></tr>)}</tbody></table></div>}
       <p className="subtitulo">
         {cuenta.banco} · {cuenta.sinExtracto ? "sin extracto bancario digital (solo libro)" : `formato de extracto: ${cuenta.formatoExtracto}`} ·{" "}
         <Link to={`/cuentas/${cuenta.id}/historico`}>Ver histórico</Link>
