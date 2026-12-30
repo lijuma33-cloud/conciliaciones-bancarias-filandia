@@ -1,3 +1,5 @@
+import {usarCruces,PanelCruces,Insignia,hojaCruces} from "../components/CrucesCuentas"
+import {clavePartida} from "../engine/entreCuentas"
 import {Registro,InformeGestiones} from "../components/InformeGestiones"
 import {estadoGestion} from "../engine/antiguedad"
 import {resolverGestiones,gestiones,registrarGestiones,listarBorradores,quitarBorrador,type Gestion,type Borrador} from "../firebase/seguimiento"
@@ -116,9 +118,10 @@ export function Centro(){
  return ()=>{ok=false}
  },[p,n])
  useEffect(()=>{if(tab==="Papelera"&&perfil?.rol==="administrador")papelera().then(recuperar).catch(e=>err(String(e)))},[tab,n])
+ const cruces=usarCruces(filas,mapa,uid,["Partidas","Alertas"].includes(tab)&&!cargando)
  const todas=filas.flatMap(({c,ultima})=>!ultima?[]:pendientesGestion(ultima).map(a=>{
  const dias=a.fecha&&/^\d{4}-\d\d-\d\d$/.test(a.fecha)?Math.floor((Date.now()-Date.parse(a.fecha+"T00:00:00"))/86400000):NaN
- const k=JSON.stringify([c.id,a.id.replace(/^(prev-arr-)+/,""),a.fecha,a.tipo,a.valorAbsoluto,a.descripcion])
+ const k=clavePartida(c.id,a)
  const g=gestionVigente(mapa.get(k)??[],ultima.periodo,ultima.ciclo)
  const nivel=isNaN(dias)||dias<0?"Sin fecha válida":dias>limites[2]?"Crítica":dias>limites[1]?"Prioritaria":dias>limites[0]?"Seguimiento":"Reciente"
  return {c,r:ultima,a,dias,k,nivel,g,vencida:gestionVencida(g,dia)}
@@ -141,6 +144,7 @@ export function Centro(){
  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(todas.map(({c,r,a,g,vencida})=>({
  Cuenta:c.enlace,Periodo:r.periodo,Tipo:a.tipo,Descripción:a.descripcion,Valor:a.valorAbsoluto,Estado:estadoGestion(g,dia),Vencida:vencida?"Sí":"No",Responsable:g?.responsable,Acción:g?.nota,Compromiso:g?.plazo,Parcial:g?.fechaParcial,Solución:g?.solucion
  }))),"Gestiones")
+ if(cruces.listo&&cruces.lista.length)hojaCruces(wb,cruces.lista)
  XLSX.writeFile(wb,"Informe-"+p+".xlsx")
  }
  const meses=[p];while(meses.length<6)meses.unshift(periodoAnterior(meses[0]))
@@ -184,6 +188,7 @@ export function Centro(){
  <input placeholder="Cuenta, banco, etapa o responsable" value={q} onChange={e=>buscar(e.target.value)}/>
  <table><thead><tr><th>Cuenta</th><th>Estado</th><th>Etapa</th><th>Responsable</th><th>Diferencia</th></tr></thead><tbody>
  {resumen.map((x,i)=>(q==="pendiente"?x.Estado!=="CONCILIADA":JSON.stringify(x).toLowerCase().includes(q.toLowerCase()))&&<tr key={i}><td><Link to={url(filas[i].c.id,p)}>{x.Cuenta}</Link></td><td>{x.Estado}</td><td>{x.Etapa}</td><td>{x.Responsable}</td><td>{x.Diferencia!=null?cop(x.Diferencia):"—"}</td></tr>)}</tbody></table></>}
+ {["Partidas","Alertas"].includes(tab)&&!cargando&&<PanelCruces key={p+tab} m={cruces} p={p}/>}
  {tab==="Alertas"&&!cargando&&<InformeGestiones filas={todas} mapa={mapa} dia={dia} aviso={Number(localStorage.getItem("aviso:"+uid)??7)}/>}
  {tab==="Alertas"&&!soloVencidas&&<><h2>Requieren atención</h2>{alertas.map(({c,r})=><p key={c.id}><Link to={url(c.id,p)}>{c.enlace}</Link> · {r?.estado||"Sin registro"} · {r?.etapa}</p>)}</>}
  {["Partidas","Alertas"].includes(tab)&&<>
@@ -227,7 +232,7 @@ export function Centro(){
  <FormularioGestion claves={elegidas} periodo={r.periodo} ciclo={r.ciclo} fin={cantidad=>{marcar(new Set());avisar("Gestión registrada en "+cantidad+" partida(s) de "+c.enlace)}}/></details></>}
  </div>
  <table><thead><tr><th>Elegir</th><th>Origen</th><th>Tipo</th><th>Concepto</th><th>Valor</th><th>Días</th><th>Prioridad</th><th>Gestión</th></tr></thead><tbody>
- {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k} className={marcadas.has(k)?"marcada-gestion":""}><td><input type="checkbox" aria-label={"Seleccionar "+a.tipo+" "+a.descripcion+" "+cop(a.valorAbsoluto)} checked={marcadas.has(k)} onChange={()=>marcar(prev=>{const copia=new Set(prev);if(copia.has(k))copia.delete(k);else copia.add(k);return copia})}/></td><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}</td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida&&<span className="gestion-vencida">Vencida</span>}</td><td><Seguimiento k={k} periodo={r.periodo} ciclo={r.ciclo} lista={mapa.get(k)||[]}/></td></tr>)}
+ {detalle.map(({a,k,dias,nivel,vencida})=><tr key={k} className={marcadas.has(k)?"marcada-gestion":""}><td><input type="checkbox" aria-label={"Seleccionar "+a.tipo+" "+a.descripcion+" "+cop(a.valorAbsoluto)} checked={marcadas.has(k)} onChange={()=>marcar(prev=>{const copia=new Set(prev);if(copia.has(k))copia.delete(k);else copia.add(k);return copia})}/></td><td>{a.fecha||"—"}</td><td>{a.tipo}</td><td>{a.descripcion}<Insignia m={cruces} k={k}/></td><td>{cop(a.valorAbsoluto)}</td><td>{isNaN(dias)||dias<0?"—":dias}</td><td>{nivel}{vencida&&<span className="gestion-vencida">Vencida</span>}</td><td><Seguimiento k={k} periodo={r.periodo} ciclo={r.ciclo} lista={mapa.get(k)||[]}/></td></tr>)}
  </tbody></table>
  <button onClick={()=>abrir("")}>Cerrar detalle</button>
  </div></td></tr>}

@@ -198,6 +198,46 @@ service cloud.firestore {
          request.resource.data.r.cuentaId + "_" + request.resource.data.r.periodo + "_" + request.resource.data.r.get("ciclo","") == id) &&
         request.resource.data.base is int && request.resource.data.revision is string;
     }
+    // Las relaciones entre cuentas son independientes de las versiones contables.
+    match /relaciones/{id} {
+      function ocupa(k){
+        return getAfter(/databases/$(database)/documents/reservasRelacion/$(k)).data.relacion == id;
+      }
+      function valida(){
+        let d=request.resource.data;
+        let r=d.reservas;
+        return estaActivo() && d.uid==request.auth.uid && d.creada==request.time &&
+          d.relacion==id && d.clave is string && d.claves is list && r is list &&
+          r.size()>=2 && r.size()<=4 && r.toSet().size()==r.size() && d.claves.size()==r.size() &&
+          d.estado in ['Confirmada','Descartada','Revisar después','Revertida'] &&
+          (d.estado!='Revertida'||esAdmin()) &&
+          (d.estado!='Confirmada'||(ocupa(r[0]) && ocupa(r[1]) &&
+            (r.size()<3||ocupa(r[2])) && (r.size()<4||ocupa(r[3])))) &&
+          getAfter(/databases/$(database)/documents/eventosRelacion/$(d.evento)).data==d;
+      }
+      allow read: if estaActivo();
+      allow create: if valida() && request.resource.data.revision==1;
+      allow update: if valida() && request.resource.data.revision==resource.data.revision+1 &&
+        request.resource.data.clave==resource.data.clave && request.resource.data.claves==resource.data.claves &&
+        request.resource.data.reservas==resource.data.reservas &&
+        (resource.data.estado!='Confirmada'||request.resource.data.estado=='Confirmada'||
+          (esAdmin()&&request.resource.data.estado=='Revertida'));
+    }
+    match /eventosRelacion/{evento} {
+      allow read: if estaActivo();
+      allow create: if estaActivo() && request.resource.data.uid==request.auth.uid &&
+        request.resource.data.evento==evento &&
+        getAfter(/databases/$(database)/documents/relaciones/$(request.resource.data.relacion)).data==request.resource.data;
+    }
+    match /reservasRelacion/{k} {
+      function vinculo(id){
+        return getAfter(/databases/$(database)/documents/relaciones/$(id)).data;
+      }
+      allow read: if estaActivo();
+      allow create: if estaActivo() && vinculo(request.resource.data.relacion).estado=='Confirmada' &&
+        k in vinculo(request.resource.data.relacion).reservas;
+      allow delete: if esAdmin() && vinculo(resource.data.relacion).estado=='Revertida';
+    }
     match /gestiones/{id} {
       allow read: if estaActivo();
       allow create: if estaActivo() && request.resource.data.uid == request.auth.uid &&

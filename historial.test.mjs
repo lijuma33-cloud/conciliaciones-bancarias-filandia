@@ -6,7 +6,7 @@ const data=new Map()
 globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)}
 let queue=Promise.resolve()
 Object.defineProperty(globalThis.navigator,"locks",{value:{request:(_,fn)=>{const r=queue.then(fn);queue=r.catch(()=>{});return r}}})
-const result=await build({stdin:{contents:'export * from "./src/firebase/datos";export * from "./src/firebase/seguimiento"',resolveDir:process.cwd()},write:false,bundle:true,platform:"node",format:"esm",alias:{"firebase/firestore":path.resolve("demo.mjs")},plugins:[{name:"sinRed",setup(b){
+const result=await build({stdin:{contents:'export * from "./src/firebase/datos";export * from "./src/firebase/seguimiento";export * from "./src/firebase/entreCuentas";export * from "./src/engine/entreCuentas"',resolveDir:process.cwd()},write:false,bundle:true,platform:"node",format:"esm",alias:{"firebase/firestore":path.resolve("demo.mjs")},plugins:[{name:"sinRed",setup(b){
  b.onResolve({filter:/^\.\/config$/},()=>({path:"config",namespace:"test"}))
  b.onLoad({filter:/.*/,namespace:"test"},()=>({contents:'export const db=""'}))
 }}]})
@@ -209,4 +209,30 @@ test("Recuperar una versión crea otra sin borrar el historial ni copiar la veri
  assert.equal(copia.verificadoPor,undefined)
  await d.guardarNuevaVersionConciliacion(copia,actual.version)
  assert.deepEqual((await d.versiones(cuentaId,p)).map(x=>[x.version,x.saldoLibro]),[[3,120],[2,300],[1,120]])
+})
+
+test("Las relaciones reservan cada partida una vez, registran gestión y solución sin alterar saldos",async()=>{
+ const u={uid:"aux",nombre:"Prueba",rol:"auxiliar"}
+ const filas=await Promise.all(["demo-0","demo-1"].map(async id=>({c:{id,banco:"Ejemplo",enlace:id},ultima:await d.obtenerUltimaConciliacion(id,p)})))
+ const [a,b]=filas.map(({c,ultima},i)=>({cuenta:c.id,nombre:c.id,periodo:p,version:ultima.version,ciclo:ultima.ciclo??"inicial",k:c.id+"xx",tipo:i?"PLNB":"PBNL",valor:1100,fecha:"2026-11-02",ref:"",texto:"Pago"}))
+ const c=d.detectar([a,b],d.inicial,[]).lista[0]
+ const leer=(obs)=>new Promise(resolve=>{const cancelar=obs(m=>{cancelar();resolve(m)},()=>{})})
+ const actualizar=async()=>{
+   const mapa=await leer(d.gestiones)
+   return d.detectar([a,b].map(x=>({...x,g:mapa.get(x.k)?.[0]})),d.inicial,await leer(d.observarCruces)).lista[0]
+ }
+ await d.decidir(c,u,"Revisar después")
+ await d.decidir(await actualizar(),u,"Confirmada")
+ const otra=d.detectar([a,{...b,k:"otra"}],d.inicial,[]).lista[0]
+ await assert.rejects(d.decidir(otra,u,"Confirmada"),/ya utiliza/)
+ await d.decidir(await actualizar(),u,"Gestionar",{responsable:"Equipo",nota:"Revisar",plazo:"2026-11-05",solucion:""})
+ await d.decidir(await actualizar(),u,"Resolver",{solucion:"2025-01-01"})
+ const final=await actualizar()
+ assert.equal(final.estado,"Solucionada")
+ assert.ok(final.xs.every(x=>x.g.solucion==="2025-01-01"))
+ await assert.rejects(d.revertirDecision(final.d,u),/administrador/)
+ await d.revertirDecision(final.d,{...u,rol:"administrador"})
+ await d.decidir(otra,u,"Confirmada")
+ assert.equal((await leer(d.observarEventos)).length,6)
+ for(const x of filas)assert.deepEqual(await d.obtenerUltimaConciliacion(x.c.id,p),x.ultima)
 })

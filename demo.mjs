@@ -1,5 +1,5 @@
 // Adaptador exclusivo para la demostración local. Sin servicios externos.
-const key="fil.demo.v1"
+const key="fil.demo.v1"+(typeof window==="undefined"?"":".cruces")
 const read=()=>JSON.parse(localStorage.getItem(key)||"{}")
 const subs=new Set()
 const write=x=>{localStorage.setItem(key,JSON.stringify(x));for(const fn of subs)fn()}
@@ -24,11 +24,11 @@ if(!localStorage.getItem(key)){
  for(const [i,banco] of ["Bancolombia","Agrario","Davivienda"].entries()){
  const id="demo-"+i,numeroCuenta="90000"+i
  x["cuentas/"+id]={id,item:i+1,banco,numeroCuenta,enlace:"Prueba "+banco+" "+numeroCuenta,tipoRecurso:"Ejemplo",formatoExtracto:["xlsx","docx","txt"][i],saldoInicialPendiente:false,reglasMatching:{toleranciaPesos:1,permitirAgrupacion1aN:true,normalizarDescripcion:true}}
- if(i===2)continue
+ if(i===2&&typeof window==="undefined")continue
  const ref="cuentas/"+id+"/conciliaciones/"+periodo
  const resumen={version:1,estado:i?"CON_DIFERENCIAS":"CONCILIADA",saldoLibro:500000,saldoExtracto:500000,saldoPendiente:0}
  x[ref]=resumen
- x[ref+"/versiones/inicial"]={...resumen,cuentaId:id,periodo,intereses:0,creadoEn:hoy.toISOString(),creadoPor:"demo",responsable:"Equipo de prueba",cruzados:[],partidasCruzadas:[],crucesManuales:[],pendientesExtracto:[],pendientesLibro:[],partidasConciliatorias:i?["CBNL","PBNL"].map(tipo=>({tipo,id:tipo,descripcion:"Ejemplo "+tipo,fecha:new Date(+hoy-140*86400000).toISOString().slice(0,10),valorAbsoluto:20000,matched:false})):[]}
+ x[ref+"/versiones/inicial"]={...resumen,cuentaId:id,periodo,intereses:0,creadoEn:hoy.toISOString(),creadoPor:"demo",responsable:"Equipo de prueba",cruzados:[],partidasCruzadas:[],crucesManuales:[],pendientesExtracto:[],pendientesLibro:[],partidasConciliatorias:i===2?["CLNB","PLNB","PLNB"].map((tipo,j)=>({tipo,id:"demo-libro-"+j,descripcion:"Ejemplo en libros "+tipo,fecha:new Date(+hoy-139*86400000).toISOString().slice(0,10),valorAbsoluto:[20000,7000,13000][j],matched:false})):i?["CBNL","PBNL"].map(tipo=>({tipo,id:tipo,descripcion:"Ejemplo "+tipo,fecha:new Date(+hoy-140*86400000).toISOString().slice(0,10),valorAbsoluto:20000,matched:false})):[]}
  }
  write(x)
 }

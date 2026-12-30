@@ -278,3 +278,18 @@ input[type=file]::file-selector-button{background:#e7f0fc;color:#174d93;padding:
 .tabla-seg td,.registro-seg{white-space:normal;overflow-wrap:anywhere;padding:10px;border-bottom:1px solid #dce7f1}
 .registro-seg{min-width:260px;text-align:left}
 .acciones-seg .borrar-seg{color:#a01824;background:#fff1f2;border:1px solid #f0c0c4}
+
+#panel-cruces{scroll-margin-top:80px;margin:16px 0}
+#panel-cruces details{padding:10px 0;border-bottom:1px solid #e6edf5}
+#panel-cruces summary{font-weight:600;color:#17558b;cursor:pointer}
+#panel-cruces fieldset{border:0;padding:0;min-width:0}
+#panel-cruces .acciones-seg button[aria-pressed=true]{background:#123d69;color:white}
+.opciones-cruces,.lados-relacion{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:12px 0}
+.lados-relacion>div{border-radius:10px;padding:14px;background:#edf5ff;color:#113f6c;overflow-wrap:anywhere}
+.lados-relacion>div+div{background:#e6f7f2;color:#14594b}
+.lados-relacion article{border-top:1px solid #c9ddeb;margin-top:10px;padding-top:10px}
+.detalle-relacion{border:1px solid #a6c8e8;border-radius:12px;padding:14px;margin-top:12px}
+.nivel-rel,.centro button.pista-cruce{border-radius:8px;padding:5px 9px;background:#e0f5ed;color:#136149;font-weight:600;font-size:.8rem}
+.nivel-rel.n2{background:#fff2c4;color:#795300}
+.nivel-rel.n3{background:#ffebdd;color:#923b0c}
+.centro button.pista-cruce{background:#eaf3ff;color:#104f8a;margin-top:6px;white-space:normal}

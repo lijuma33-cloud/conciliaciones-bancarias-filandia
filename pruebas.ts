@@ -344,3 +344,43 @@ test("Las parciales conservan la alerta de vencimiento hasta la solución comple
  assert.equal(estadoGestion(resuelta,dia),"Solucionada")
  assert.equal(gestionVencida(resuelta,dia),false)
 })
+
+import * as entre from "./src/engine/entreCuentas"
+const origen:entre.Item={cuenta:"A",nombre:"A",banco:"Agrario",periodo:"2026-11",ciclo:"inicial",version:1,fecha:"2026-11-01",valor:10001,texto:"Consignación",ref:"REF123",tipo:"CBNL",k:"1"}
+const destino:entre.Item={...origen,tipo:"CLNB",cuenta:"B",nombre:"B",k:"2"}
+test("Cruces entre cuentas respetan naturaleza, cuenta, fecha, centavos y filtros",()=>{
+ const buscar=(x:Partial<entre.Item>,op={})=>entre.detectar([origen,{...destino,...x}],{...entre.inicial,...op},[]).lista
+ assert.equal(buscar({})[0].nivel,"Muy alta")
+ for(const x of [{cuenta:"A"},{tipo:"PLNB" as const},{tipo:"CBNL" as const},{valor:10002},{fecha:"2025-11-01"}])assert.equal(buscar(x).length,0)
+ assert.equal(buscar({valor:10002},{tolerancia:0.01})[0].delta,-1)
+ assert.equal(buscar({fecha:""})[0].nivel,"Baja")
+ assert.equal(buscar({fecha:"2026-10-31",periodo:"2026-10"})[0].nivel,"Alta")
+ assert.equal(buscar({},{mismo:false}).length,0)
+ assert.equal(buscar({},{activo:false}).length,0)
+ assert.equal(buscar({g:{solucion:"2026-11-30"} as any}).length,0)
+})
+test("Sumas exactas en ambas direcciones, alternativas y descartes sin doble conteo",()=>{
+ const partes=[3000,4000,3001].map((valor,i)=>({...destino,valor,k:"d"+i}))
+ const xs=[origen,...partes]
+ const buscar=(xs:entre.Item[],max=3)=>entre.detectar(xs,{...entre.inicial,max},[]).lista
+ assert.equal(buscar(xs).length,1)
+ assert.equal(buscar(xs,2).length,0)
+ assert.equal(buscar(xs.map((x,i)=>({...x,tipo:i?"PBNL":"PLNB"}))).length,1)
+ const lista=buscar([...xs,destino])
+ assert.equal(lista.length,2)
+ assert.equal(entre.estadisticas(lista).potencial,10001)
+ const desc={estado:"Descartada",clave:lista[0].clave,claves:lista[0].xs.map(x=>x.k)} as entre.Decision
+ const filtrada=entre.detectar([...xs,destino],entre.inicial,[desc]).lista
+ assert.equal(filtrada.filter(c=>c.estado==="Pendiente").length,1)
+})
+
+test("El buscador incluye cruces con desglose sin ofrecerlos para una nueva relación",()=>{
+ const m={fecha:"2026-11-02",descripcion:"Transferencia",referencia:"001920",valor:100.01,origen:"extracto",id:"e",matched:true}
+ const filas=[{c:{id:"A",enlace:"Agrario",banco:"Agrario"},ultima:{periodo:"2026-11",version:1,pendientesExtracto:[],pendientesLibro:[],partidasConciliatorias:[],cruzados:[{extractoMovs:[m],libroMovs:[{...m,origen:"libro"}]}]}}] as unknown as entre.FilaCuenta[]
+ const items=entre.inventario(filas,new Map())
+ assert.equal(items.length,0)
+ const encontrados=entre.consultarValor(filas,items,10001)
+ assert.deepEqual(encontrados.map(x=>x.origen),["Banco","Libro"])
+ assert.ok(encontrados.every(x=>x.estado.includes("solo consulta")))
+ assert.equal(entre.consultarValor(filas,items,10000).length,0)
+})
